@@ -89,7 +89,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     fun skipNext() { controller?.seekToNextMediaItem(); syncState() }
     fun skipPrevious() { controller?.seekToPreviousMediaItem(); syncState() }
-    fun seekTo(position: Long) { controller?.seekTo(position) }
+    fun seekTo(position: Long) { controller?.seekTo(position); syncState() }
+    fun refreshPosition() { syncState() }
 
     private fun syncState() {
         val active = controller ?: return
