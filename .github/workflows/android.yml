@@ -20,7 +20,9 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        env:
+          YANDEX_CLIENT_ID: ${{ vars.YANDEX_CLIENT_ID }}
+        run: gradle assembleDebug -PYANDEX_CLIENT_ID="$YANDEX_CLIENT_ID" --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
