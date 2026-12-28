@@ -49,6 +49,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -318,6 +319,12 @@ private fun LibraryScreen(accent: Color) {
 @Composable
 private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: () -> Unit, glass: Boolean) {
     var sliderPosition by remember(player.positionMs) { mutableFloatStateOf(player.positionMs.toFloat()) }
+    LaunchedEffect(player.isPlaying) {
+        while (player.isPlaying) {
+            player.refreshPosition()
+            delay(500)
+        }
+    }
     Column(Modifier.fillMaxSize().padding(26.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Surface(Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(32.dp),
