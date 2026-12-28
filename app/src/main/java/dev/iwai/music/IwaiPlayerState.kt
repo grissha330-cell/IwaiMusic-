@@ -223,7 +223,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         store.edit().putLong("sleep_deadline", sleepDeadline).apply()
         sleepTimerJob = timerScope.launch {
             while (true) {
-                val remaining = ((sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L)
+                val remaining = ((sleepDeadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L)
                 sleepRemainingSeconds = remaining
                 if (remaining <= 0L) break
                 delay(1000L)
@@ -245,7 +245,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     private fun restoreSleepTimer() {
         val deadline = store.getLong("sleep_deadline", 0L)
-        val remaining = deadline - SystemClock.elapsedRealtime()
+        val remaining = deadline - System.currentTimeMillis()
         if (remaining > 0L) startSleepTimer(remaining / 1000L)
         else store.edit().remove("sleep_deadline").apply()
     }
