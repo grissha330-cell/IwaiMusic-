@@ -75,10 +75,12 @@ object YandexOAuth {
                 readTimeout = 15000
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             }
-            val response = connection.use {
-                it.outputStream.use { stream -> stream.write(body.toByteArray()) }
-                val input = if (it.responseCode in 200..299) it.inputStream else it.errorStream
+            val response = try {
+                connection.outputStream.use { stream -> stream.write(body.toByteArray()) }
+                val input = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
                 input.bufferedReader().use { reader -> reader.readText() }
+            } finally {
+                connection.disconnect()
             }
             val json = JSONObject(response)
             val token = json.optString("access_token")
