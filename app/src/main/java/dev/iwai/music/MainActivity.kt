@@ -180,7 +180,7 @@ private fun IwaiMusicApp(accountRevision: Int) {
                     }
                 ) { screen ->
                     when (screen) {
-                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, player.history.toList(), { player.togglePlayback() }, { tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
+                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, player.history.toList(), { player.togglePlayback() }, { entry -> player.playEntry(entry); tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
                         Tab.SEARCH -> SearchScreen(query, { query = it }, animatedAccent, player)
                         Tab.LIBRARY -> LibraryScreen(animatedAccent, player)
                         Tab.PLAYER -> PlayerScreen(animatedAccent, player, { audioPicker.launch(arrayOf("audio/*")) }, { lyricsPicker.launch(arrayOf("text/plain", "application/octet-stream")) }, glass)
@@ -249,7 +249,7 @@ private fun ExpressiveAction(text: String, accent: Color, onClick: () -> Unit, i
 @Composable
 private fun HomeScreen(
     accent: Color, glass: Boolean, playing: Boolean, recent: List<IwaiQueueEntry>,
-    toggle: () -> Unit, openPlayer: () -> Unit, chooseAudio: () -> Unit
+    toggle: () -> Unit, playRecent: (IwaiQueueEntry) -> Unit, chooseAudio: () -> Unit
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -286,7 +286,7 @@ private fun HomeScreen(
         } else {
             items(recent.take(6).size) { index ->
                 val entry = recent[index]
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { openPlayer() }.padding(8.dp),
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { playRecent(entry) }.padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Surface(Modifier.size(52.dp), shape = RoundedCornerShape(16.dp), color = accent.copy(alpha = .18f)) {
                         Box(contentAlignment = Alignment.Center) {
