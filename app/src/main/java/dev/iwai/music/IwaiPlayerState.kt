@@ -3,6 +3,7 @@ package dev.iwai.music
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +62,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
                 connected.addListener(listener)
                 syncState()
             }
-        }, context.mainExecutor)
+        }, java.util.concurrent.Executor { command -> android.os.Handler(android.os.Looper.getMainLooper()).post(command) })
     }
 
     fun disconnect() {
@@ -75,7 +76,17 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     fun playUris(uris: List<Uri>) {
         val active = controller ?: return
         if (uris.isEmpty()) return
-        val items = uris.map { uri -> MediaItem.fromUri(uri) }
+        val items = uris.map { uri ->
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull()?.substringBeforeLast('.', missingDelimiterValue = "")
+            MediaItem.Builder()
+                .setUri(uri)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(displayName?.ifBlank { "Аудиофайл" } ?: "Аудиофайл").setArtist("Локальная музыка").build())
+                .build()
+        }
         active.setMediaItems(items)
         active.prepare()
         active.play()
