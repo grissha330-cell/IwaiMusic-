@@ -2,6 +2,7 @@ package dev.iwai.music
 
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -48,6 +49,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 private val android.content.Context.iwaiStore by preferencesDataStore(name = "iwai_settings")
 private val AccentKey = intPreferencesKey("accent_index")
@@ -71,9 +75,32 @@ private val accents = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private val oauthScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleOAuthIntent(intent)
         setContent { IwaiMusicApp() }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: android.content.Intent?) {
+        val callback = intent?.data ?: return
+        if (callback.scheme != "iwai") return
+        oauthScope.launch {
+            val result = YandexOAuth.complete(this@MainActivity, callback, BuildConfig.YANDEX_CLIENT_ID)
+            Toast.makeText(
+                this@MainActivity,
+                if (result.isSuccess) "Яндекс ID подключён" else "Ошибка входа: ${result.exceptionOrNull()?.message}",
+                Toast.LENGTH_LONG
+            ).show()
+            setIntent(android.content.Intent(this@MainActivity, MainActivity::class.java))
+        }
     }
 }
 
@@ -149,7 +176,14 @@ private fun IwaiMusicApp() {
                             onGlass = { value -> scope.launch { context.iwaiStore.edit { it[GlassKey] = value } } },
                             hasWallpaper = wallpaper != null,
                             chooseWallpaper = { picker.launch(arrayOf("image/*")) },
-                            clearWallpaper = { scope.launch { context.iwaiStore.edit { it.remove(WallpaperKey) } } }
+                            clearWallpaper = { scope.launch { context.iwaiStore.edit { it.remove(WallpaperKey) } } },
+                            yandexConnected = SecureTokenStore.hasToken(context),
+                            onYandexLogin = {
+                                if (!YandexOAuth.begin(context, BuildConfig.YANDEX_CLIENT_ID)) {
+                                    Toast.makeText(context, "Добавь YANDEX_CLIENT_ID в Gradle properties и пересобери APK", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onYandexLogout = { SecureTokenStore.clear(context); Toast.makeText(context, "Аккаунт отключён", Toast.LENGTH_SHORT).show() }
                         )
                     }
                 }
@@ -303,7 +337,8 @@ private fun SettingsScreen(
     selectedIndex: Int, onAccent: (Int) -> Unit,
     amoled: Boolean, onAmoled: (Boolean) -> Unit,
     glass: Boolean, onGlass: (Boolean) -> Unit,
-    hasWallpaper: Boolean, chooseWallpaper: () -> Unit, clearWallpaper: () -> Unit
+    hasWallpaper: Boolean, chooseWallpaper: () -> Unit, clearWallpaper: () -> Unit,
+    yandexConnected: Boolean, onYandexLogin: () -> Unit, onYandexLogout: () -> Unit
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
@@ -342,6 +377,25 @@ private fun SettingsScreen(
         }
         item {
             SettingSwitch("Стеклянный режим", "Полупрозрачные поверхности и мягкое размытие", glass, onGlass)
+        }
+        item {
+            HorizontalDivider(color = Color.White.copy(alpha = .10f))
+            Text("Аккаунт", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (yandexConnected) "Яндекс ID подключён. Токен зашифрован Android Keystore."
+                else "Подключение через официальный OAuth Яндекс ID.",
+                color = Color.Gray, fontSize = 12.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            if (yandexConnected) {
+                OutlinedButton(onClick = onYandexLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Text("Отключить аккаунт")
+                }
+            } else {
+                OutlinedButton(onClick = onYandexLogin, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                    Icon(Icons.Rounded.AccountCircle, null); Spacer(Modifier.width(8.dp)); Text("Войти через Яндекс ID")
+                }
+            }
         }
         item {
             HorizontalDivider(color = Color.White.copy(alpha = .10f))
