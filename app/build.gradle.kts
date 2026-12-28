@@ -3,8 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-import java.util.Properties
-
 val yandexClientId = providers.gradleProperty("YANDEX_CLIENT_ID").orElse("").get()
 android {
     namespace = "dev.iwai.music"
