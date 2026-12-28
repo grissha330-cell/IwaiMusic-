@@ -112,8 +112,15 @@ private fun IwaiMusicApp(accountRevision: Int) {
     val scope = rememberCoroutineScope()
     val prefs by context.iwaiStore.data.collectAsState(initial = androidx.datastore.preferences.core.emptyPreferences())
     var tab by remember { mutableStateOf(Tab.HOME) }
-    var playing by remember { mutableStateOf(false) }
+    val player = rememberIwaiPlayerState()
     var query by remember { mutableStateOf("") }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri -> runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            player.playUris(uris)
+            tab = Tab.PLAYER
+        }
+    }
 
     val accent = accents[(prefs[AccentKey] ?: 0).coerceIn(accents.indices)]
     val amoled = prefs[AmoledKey] ?: true
@@ -165,10 +172,10 @@ private fun IwaiMusicApp(accountRevision: Int) {
                     }
                 ) { screen ->
                     when (screen) {
-                        Tab.HOME -> HomeScreen(animatedAccent, glass, playing, { playing = !playing }, { tab = Tab.PLAYER })
+                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, { player.togglePlayback() }, { tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
                         Tab.SEARCH -> SearchScreen(query, { query = it }, animatedAccent)
                         Tab.LIBRARY -> LibraryScreen(animatedAccent)
-                        Tab.PLAYER -> PlayerScreen(animatedAccent, playing, { playing = !playing }, glass)
+                        Tab.PLAYER -> PlayerScreen(animatedAccent, player, { audioPicker.launch(arrayOf("audio/*")) }, glass)
                         Tab.SETTINGS -> SettingsScreen(
                             selectedIndex = prefs[AccentKey] ?: 0,
                             onAccent = { index -> scope.launch { context.iwaiStore.edit { it[AccentKey] = index } } },
@@ -232,7 +239,7 @@ private fun ExpressiveAction(text: String, accent: Color, onClick: () -> Unit, i
 }
 
 @Composable
-private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: () -> Unit, openPlayer: () -> Unit) {
+private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: () -> Unit, openPlayer: () -> Unit, chooseAudio: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(19.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -255,6 +262,11 @@ private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: 
                         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
                     }
                 }
+            }
+        }
+        item {
+            OutlinedButton(onClick = chooseAudio, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+                Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Открыть музыку на устройстве")
             }
         }
         item { Text("Недавно прослушанные", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) }
@@ -304,7 +316,8 @@ private fun LibraryScreen(accent: Color) {
 }
 
 @Composable
-private fun PlayerScreen(accent: Color, playing: Boolean, toggle: () -> Unit, glass: Boolean) {
+private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: () -> Unit, glass: Boolean) {
+    var sliderPosition by remember(player.positionMs) { mutableFloatStateOf(player.positionMs.toFloat()) }
     Column(Modifier.fillMaxSize().padding(26.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
         Surface(Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(32.dp),
@@ -315,23 +328,48 @@ private fun PlayerScreen(accent: Color, playing: Boolean, toggle: () -> Unit, gl
             }
         }
         Spacer(Modifier.height(28.dp))
-        Text("IwaiMusic", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
-        Text("Трек появится после подключения сервиса", color = Color.Gray, fontSize = 13.sp)
+        Text(player.title, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(player.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1)
         Spacer(Modifier.height(24.dp))
-        LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth(), color = accent)
-        Spacer(Modifier.height(18.dp))
-        val interaction = remember { MutableInteractionSource() }
-        val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(if (pressed) .91f else 1f,
-            spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "playScale")
-        FilledIconButton(onClick = toggle, interactionSource = interaction,
-            modifier = Modifier.size(72.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-            colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent)) {
-            Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, modifier = Modifier.size(36.dp))
+        Slider(
+            value = if (player.durationMs > 0) sliderPosition.coerceIn(0f, player.durationMs.toFloat()) else 0f,
+            onValueChange = { sliderPosition = it },
+            onValueChangeFinished = { player.seekTo(sliderPosition.toLong()) },
+            valueRange = 0f..(player.durationMs.coerceAtLeast(1L).toFloat()),
+            enabled = player.durationMs > 0,
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatPlayerTime(player.positionMs), color = Color.Gray, fontSize = 11.sp)
+            Text(formatPlayerTime(player.durationMs), color = Color.Gray, fontSize = 11.sp)
         }
-        Spacer(Modifier.height(10.dp))
-        Text("Макет плеера · потоковое аудио ещё не подключено", color = Color.Gray, fontSize = 10.sp)
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            IconButton(onClick = { player.skipPrevious() }, enabled = player.hasPrevious) {
+                Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", tint = if (player.hasPrevious) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(34.dp))
+            }
+            FilledIconButton(onClick = { player.togglePlayback() }, modifier = Modifier.size(72.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent)) {
+                Icon(if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Воспроизвести или поставить на паузу", modifier = Modifier.size(36.dp))
+            }
+            IconButton(onClick = { player.skipNext() }, enabled = player.hasNext) {
+                Icon(Icons.Rounded.SkipNext, "Следующий трек", tint = if (player.hasNext) Color.White else Color.DarkGray,
+                    modifier = Modifier.size(34.dp))
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(onClick = chooseAudio, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
+            Icon(Icons.Rounded.PlaylistAdd, null); Spacer(Modifier.width(8.dp)); Text("Добавить аудиофайлы в очередь")
+        }
+        Text(if (player.isConnected) "Плеер готов · управление через MediaSession" else "Подключение к системному плееру…",
+            color = Color.Gray, fontSize = 10.sp)
     }
+}
+
+private fun formatPlayerTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
 
 @Composable
