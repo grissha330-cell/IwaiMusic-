@@ -1,27 +1,33 @@
-# IwaiMusic 0.5.0
+# IwaiMusic 0.6.0
 
-Android music-client foundation using Kotlin, Jetpack Compose, AndroidX Media3 and Yandex ID OAuth Authorization Code + PKCE.
+A Kotlin + Jetpack Compose Android music player with Media3 playback, local library management, and optional Yandex ID sign-in.
 
 ## Implemented
-- 16 accent palettes, AMOLED mode, glass mode, wallpaper URI persistence.
-- Animated Compose UI.
-- Yandex ID browser authorization flow using Authorization Code + PKCE.
-- OAuth state validation and one-time code exchange.
-- Access token encrypted at rest with an AES-GCM key held by Android Keystore.
-- Media3 ExoPlayer + MediaSessionService with a real Compose MediaController connection.
-- Local audio import from Android document picker, multi-file playback queue, play/pause, previous/next, seek bar, and live playback progress.
-- MediaSession integration enables Android system media controls and playback notification while media is active.
+
+- Material 3 Compose interface, animated navigation, 16 accent palettes, AMOLED mode, glass mode, and selectable wallpaper.
+- Local multi-file audio import through Android's Storage Access Framework; persisted URI permissions.
+- Media3 ExoPlayer + MediaSessionService, system media controls, playback notification, seek, previous/next, shuffle, and repeat-one/repeat-all/off.
+- Persistent play queue, queue reorder/removal, favorites, listening history, and user-created local playlists.
+- Local audio metadata extraction (title, artist, album) and embedded cover-art display when available.
+- Sleep timer with 15/30/45/60/90 minute presets; timer deadline survives app restarts within the same device boot.
+- Local synchronized lyrics import from LRC files, saved per audio track and synchronized to playback position.
+- Device audio-effect equalizer integration when the Android device exposes a compatible Equalizer effect.
+- Playback error display and retry action.
+- Yandex ID Authorization Code + PKCE, state validation, and AES-GCM token storage using Android Keystore.
+
+## Yandex Music catalogue limitation
+
+Yandex ID authentication does not grant access to Yandex Music catalogue or streaming. This project does not scrape private endpoints or claim catalogue playback is implemented. In-app Yandex catalogue search, albums, playlists, and streaming require a documented, authorized interface and the required permissions. Until then, the player plays local files selected by the user.
 
 ## Configure Yandex OAuth
-1. Create an OAuth application in Yandex ID.
-2. Register the exact redirect URI: `iwai://oauth/callback`.
-3. Add the public application ID to your local Gradle properties as `YANDEX_CLIENT_ID=...`.
-4. Build with `gradle assembleDebug`.
 
-Do not commit a client secret or access token. The app does not collect Yandex passwords.
+1. Register an OAuth application in Yandex ID.
+2. Register the exact redirect URI iwai://oauth/callback.
+3. Add YANDEX_CLIENT_ID=... to local Gradle properties.
+4. Build with gradle assembleDebug.
 
-## Important service limitation
-Yandex ID OAuth authenticates the user; it does not automatically grant access to Yandex Music catalogue or streaming. There is no general public third-party Yandex Music streaming API documented for this client. The Media3 engine currently plays user-selected local audio files. A documented, authorized Yandex Music catalogue/stream interface is still required before in-app Yandex catalogue playback can be added; private endpoints are not scraped.
+Never commit an OAuth client secret, access token, or refresh token. The app does not collect Yandex passwords.
 
 ## Privacy
-The OAuth access token is encrypted using AES-GCM with a non-exportable Android Keystore key. No token is sent to a project server or written to logs. Logging out removes the encrypted token and its Keystore key. Wallpaper URI is stored locally in Preferences DataStore.
+
+The Yandex access token is encrypted using AES-GCM with a non-exportable Android Keystore key. Tokens are not sent to a project server or written to logs. Wallpaper choice, local playlists, history, favorites, queue, and imported local lyrics are stored on-device.

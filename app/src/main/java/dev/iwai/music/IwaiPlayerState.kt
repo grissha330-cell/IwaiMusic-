@@ -2,6 +2,7 @@ package dev.iwai.music
 
 import android.content.ComponentName
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
@@ -15,13 +16,22 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.UUID
 
-data class IwaiQueueEntry(val uri: String, val title: String, val artist: String)
+data class IwaiQueueEntry(val uri: String, val title: String, val artist: String, val album: String = "", val artwork: ByteArray? = null)
+data class IwaiPlaylist(val id: String, val name: String, val entries: List<IwaiQueueEntry>)
 
 class IwaiPlayerState internal constructor(private val context: Context) {
     var isConnected by mutableStateOf(false)
@@ -32,6 +42,15 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         private set
     var artist by mutableStateOf("Выбери аудиофайл на устройстве")
         private set
+    var artworkData by mutableStateOf<ByteArray?>(null)
+        private set
+    var currentLyric by mutableStateOf("")
+        private set
+    var hasLyrics by mutableStateOf(false)
+        private set
+    var playbackError by mutableStateOf<String?>(null)
+        private set
+    private var lyricLines: List<Pair<Long, String>> = emptyList()
     var durationMs by mutableLongStateOf(0L)
         private set
     var positionMs by mutableLongStateOf(0L)
@@ -49,6 +68,12 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     val queue = mutableStateListOf<IwaiQueueEntry>()
     val history = mutableStateListOf<IwaiQueueEntry>()
     val favorites = mutableStateListOf<IwaiQueueEntry>()
+    val playlists = mutableStateListOf<IwaiPlaylist>()
+    var sleepRemainingSeconds by mutableLongStateOf(0L)
+        private set
+    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var sleepTimerJob: Job? = null
+    private var sleepDeadline = 0L
 
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -58,16 +83,21 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         override fun onIsPlayingChanged(playing: Boolean) = syncState()
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = syncState()
         override fun onPlaybackStateChanged(playbackState: Int) = syncState()
+        override fun onPlayerError(error: PlaybackException) {
+            playbackError = error.errorCodeName
+            isPlaying = false
+        }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncState()
             rememberCurrentInHistory()
+            loadLyricsForCurrentTrack()
         }
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = syncState()
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { shuffleEnabled = shuffleModeEnabled }
         override fun onRepeatModeChanged(repeatMode: Int) { this@IwaiPlayerState.repeatMode = repeatMode }
     }
 
-    init { loadSavedCollections() }
+    init { loadSavedCollections(); restoreSleepTimer() }
 
     fun connect() {
         if (controllerFuture != null) return
@@ -82,6 +112,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
                 repeatMode = connected.repeatMode
                 if (connected.mediaItemCount == 0) restoreQueue()
                 syncState()
+                loadLyricsForCurrentTrack()
             }.onFailure { isConnected = false }
         }, java.util.concurrent.Executor { command -> android.os.Handler(android.os.Looper.getMainLooper()).post(command) })
     }
@@ -96,7 +127,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     fun playUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val entries = uris.map { uri -> IwaiQueueEntry(uri.toString(), displayName(uri), "Локальная музыка") }
+        val entries = uris.map { uri -> readAudioMetadata(uri) }
         val active = controller
         if (active == null) {
             queue.clear(); queue.addAll(entries); persistQueue()
@@ -145,6 +176,80 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         syncState()
     }
 
+    fun createPlaylist(name: String, entries: List<IwaiQueueEntry> = emptyList()) {
+        val cleanName = name.trim().take(48)
+        if (cleanName.isBlank()) return
+        playlists.add(0, IwaiPlaylist(UUID.randomUUID().toString(), cleanName, entries.toList()))
+        persistPlaylists()
+    }
+
+    fun renamePlaylist(id: String, name: String) {
+        val cleanName = name.trim().take(48)
+        if (cleanName.isBlank()) return
+        val index = playlists.indexOfFirst { it.id == id }
+        if (index >= 0) playlists[index] = playlists[index].copy(name = cleanName)
+        persistPlaylists()
+    }
+
+    fun deletePlaylist(id: String) {
+        playlists.removeAll { it.id == id }
+        persistPlaylists()
+    }
+
+    fun addCurrentQueueToPlaylist(id: String) {
+        val index = playlists.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            val current = playlists[index]
+            playlists[index] = current.copy(entries = (current.entries + queue).distinctBy { it.uri })
+            persistPlaylists()
+        }
+    }
+
+    fun playPlaylist(id: String) {
+        val playlist = playlists.firstOrNull { it.id == id } ?: return
+        val active = controller ?: return
+        if (playlist.entries.isEmpty()) return
+        active.setMediaItems(playlist.entries.map(::toMediaItem))
+        active.prepare()
+        active.play()
+        syncQueueFromController()
+        persistQueue()
+    }
+
+    fun startSleepTimer(seconds: Long) {
+        cancelSleepTimer()
+        if (seconds <= 0L) return
+        sleepDeadline = System.currentTimeMillis() + seconds * 1000L
+        store.edit().putLong("sleep_deadline", sleepDeadline).apply()
+        sleepTimerJob = timerScope.launch {
+            while (true) {
+                val remaining = ((sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L) / 1000L)
+                sleepRemainingSeconds = remaining
+                if (remaining <= 0L) break
+                delay(1000L)
+            }
+            controller?.pause()
+            sleepRemainingSeconds = 0L
+            store.edit().remove("sleep_deadline").apply()
+            sleepTimerJob = null
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepDeadline = 0L
+        sleepRemainingSeconds = 0L
+        store.edit().remove("sleep_deadline").apply()
+    }
+
+    private fun restoreSleepTimer() {
+        val deadline = store.getLong("sleep_deadline", 0L)
+        val remaining = deadline - SystemClock.elapsedRealtime()
+        if (remaining > 0L) startSleepTimer(remaining / 1000L)
+        else store.edit().remove("sleep_deadline").apply()
+    }
+
     fun toggleShuffle() {
         controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled; shuffleEnabled = it.shuffleModeEnabled }
     }
@@ -184,16 +289,78 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     fun togglePlayback() {
-        controller?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() } }
+        controller?.let {
+            if (it.isPlaying) it.pause()
+            else {
+                playbackError = null
+                if (it.playbackState == Player.STATE_IDLE || it.playbackState == Player.STATE_ENDED) it.prepare()
+                it.play()
+            }
+        }
         syncState()
+    }
+
+    fun retryPlayback() {
+        controller?.let {
+            playbackError = null
+            it.prepare()
+            it.play()
+        }
+    }
+
+    fun removeEntryFromPlaylist(playlistId: String, uri: String) {
+        val index = playlists.indexOfFirst { it.id == playlistId }
+        if (index >= 0) {
+            val current = playlists[index]
+            playlists[index] = current.copy(entries = current.entries.filterNot { it.uri == uri })
+            persistPlaylists()
+        }
     }
     fun skipNext() { controller?.seekToNextMediaItem(); syncState() }
     fun skipPrevious() { controller?.seekToPreviousMediaItem(); syncState() }
     fun seekTo(position: Long) { controller?.seekTo(position); syncState() }
     fun refreshPosition() { syncState() }
 
+    fun importLyrics(uri: Uri): Boolean {
+        val track = currentEntry() ?: return false
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        }.getOrNull() ?: return false
+        val parsed = parseLrc(text)
+        if (parsed.isEmpty()) return false
+        store.edit().putString("lyrics_${track.uri.hashCode()}", text).apply()
+        lyricLines = parsed
+        hasLyrics = true
+        currentLyric = parsed.firstOrNull()?.second.orEmpty()
+        return true
+    }
+
+    private fun loadLyricsForCurrentTrack() {
+        val track = currentEntry()
+        val text = track?.let { store.getString("lyrics_${it.uri.hashCode()}", null) }
+        lyricLines = text?.let(::parseLrc).orEmpty()
+        hasLyrics = lyricLines.isNotEmpty()
+        currentLyric = lyricLines.lastOrNull { it.first <= positionMs }?.second.orEmpty()
+    }
+
+    private fun parseLrc(text: String): List<Pair<Long, String>> {
+        val pattern = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]")
+        return text.lineSequence().flatMap { line ->
+            val matches = pattern.findAll(line).toList()
+            val lyric = line.replace(pattern, "").trim()
+            if (lyric.isBlank()) emptySequence()
+            else matches.asSequence().map { match ->
+                val minutes = match.groupValues[1].toLong()
+                val seconds = match.groupValues[2].toLong()
+                val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
+                (minutes * 60_000L + seconds * 1_000L + fraction) to lyric
+            }
+        }.sortedBy { it.first }.toList()
+    }
+
     private fun playSingle(entry: IwaiQueueEntry) {
         val active = controller ?: return
+        playbackError = null
         active.setMediaItem(toMediaItem(entry))
         active.prepare()
         active.play()
@@ -206,7 +373,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         val item = active.currentMediaItem ?: return null
         val uri = item.localConfiguration?.uri?.toString() ?: return null
         return IwaiQueueEntry(uri, item.mediaMetadata.title?.toString() ?: "Аудиофайл",
-            item.mediaMetadata.artist?.toString() ?: "Локальная музыка")
+            item.mediaMetadata.artist?.toString() ?: "Локальная музыка",
+            item.mediaMetadata.albumTitle?.toString().orEmpty(), item.mediaMetadata.artworkData)
     }
 
     private fun rememberCurrentInHistory() {
@@ -224,7 +392,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             val item = active.getMediaItemAt(index)
             val uri = item.localConfiguration?.uri?.toString() ?: return@mapNotNull null
             IwaiQueueEntry(uri, item.mediaMetadata.title?.toString() ?: "Аудиофайл",
-                item.mediaMetadata.artist?.toString() ?: "Локальная музыка")
+                item.mediaMetadata.artist?.toString() ?: "Локальная музыка",
+                item.mediaMetadata.albumTitle?.toString().orEmpty(), item.mediaMetadata.artworkData)
         }
         queue.clear(); queue.addAll(entries)
         currentIndex = active.currentMediaItemIndex
@@ -236,8 +405,10 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         isPlaying = active.isPlaying
         title = active.mediaMetadata.title?.toString()?.takeIf(String::isNotBlank) ?: "Аудиофайл"
         artist = active.mediaMetadata.artist?.toString()?.takeIf(String::isNotBlank) ?: "Локальная музыка"
+        artworkData = active.mediaMetadata.artworkData
         durationMs = active.duration.takeIf { it > 0 } ?: 0L
         positionMs = active.currentPosition.coerceAtLeast(0L)
+        currentLyric = lyricLines.lastOrNull { it.first <= positionMs }?.second.orEmpty()
         hasNext = active.hasNextMediaItem() || active.repeatMode == Player.REPEAT_MODE_ALL && active.mediaItemCount > 0
         hasPrevious = active.hasPreviousMediaItem() || active.repeatMode == Player.REPEAT_MODE_ALL && active.mediaItemCount > 0
         shuffleEnabled = active.shuffleModeEnabled
@@ -254,13 +425,42 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         }.getOrNull()?.substringBeforeLast('.', missingDelimiterValue = "")?.ifBlank { "Аудиофайл" } ?: "Аудиофайл"
     }
 
-    private fun toMediaItem(entry: IwaiQueueEntry): MediaItem =
-        MediaItem.Builder().setUri(Uri.parse(entry.uri))
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(entry.title).setArtist(entry.artist).build()).build()
+    private fun readAudioMetadata(uri: Uri): IwaiQueueEntry {
+        val fallback = displayName(uri)
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            IwaiQueueEntry(
+                uri.toString(),
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() } ?: fallback,
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() } ?: "Локальная музыка",
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
+                retriever.embeddedPicture
+            )
+        } catch (_: Exception) {
+            IwaiQueueEntry(uri.toString(), fallback, "Локальная музыка")
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun toMediaItem(entry: IwaiQueueEntry): MediaItem {
+        val artwork = entry.artwork ?: runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, Uri.parse(entry.uri))
+                retriever.embeddedPicture
+            } finally { retriever.release() }
+        }.getOrNull()
+        val metadata = MediaMetadata.Builder().setTitle(entry.title).setArtist(entry.artist)
+            .setAlbumTitle(entry.album)
+        if (artwork != null) metadata.setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        return MediaItem.Builder().setUri(Uri.parse(entry.uri)).setMediaMetadata(metadata.build()).build()
+    }
 
     private fun persistQueue() {
         val json = JSONArray()
-        queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist)) }
+        queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album).put("album", it.album)) }
         store.edit().putString("queue", json.toString()).apply()
     }
 
@@ -274,7 +474,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         val json = JSONArray(store.getString(key, "[]"))
         (0 until json.length()).map { i ->
             val item = json.getJSONObject(i)
-            IwaiQueueEntry(item.getString("uri"), item.optString("title", "Аудиофайл"), item.optString("artist", "Локальная музыка"))
+            IwaiQueueEntry(item.getString("uri"), item.optString("title", "Аудиофайл"), item.optString("artist", "Локальная музыка"), item.optString("album", ""))
         }
     }.getOrDefault(emptyList())
 
@@ -282,6 +482,32 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         history.addAll(parseEntries("history"))
         favorites.addAll(parseEntries("favorites"))
         queue.addAll(parseEntries("queue"))
+        playlists.addAll(runCatching {
+            val json = JSONArray(store.getString("playlists", "[]"))
+            (0 until json.length()).map { i ->
+                val item = json.getJSONObject(i)
+                val tracks = item.optJSONArray("entries") ?: JSONArray()
+                val entries = (0 until tracks.length()).map { n ->
+                    val track = tracks.getJSONObject(n)
+                    IwaiQueueEntry(track.getString("uri"), track.optString("title", "Аудиофайл"),
+                        track.optString("artist", "Локальная музыка"), track.optString("album", ""))
+                }
+                IwaiPlaylist(item.getString("id"), item.optString("name", "Плейлист"), entries)
+            }
+        }.getOrDefault(emptyList()))
+    }
+
+    private fun persistPlaylists() {
+        val json = JSONArray()
+        playlists.forEach { playlist ->
+            val tracks = JSONArray()
+            playlist.entries.forEach { entry ->
+                tracks.put(JSONObject().put("uri", entry.uri).put("title", entry.title)
+                    .put("artist", entry.artist).put("album", entry.album))
+            }
+            json.put(JSONObject().put("id", playlist.id).put("name", playlist.name).put("entries", tracks))
+        }
+        store.edit().putString("playlists", json.toString()).apply()
     }
 
     private fun restoreQueue() {

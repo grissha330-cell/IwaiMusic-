@@ -122,6 +122,13 @@ private fun IwaiMusicApp(accountRevision: Int) {
             tab = Tab.PLAYER
         }
     }
+    val lyricsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val imported = player.importLyrics(uri)
+            Toast.makeText(context, if (imported) "Текст песни импортирован" else "Не удалось прочитать .lrc для текущего трека",
+                Toast.LENGTH_LONG).show()
+        }
+    }
 
     val accent = accents[(prefs[AccentKey] ?: 0).coerceIn(accents.indices)]
     val amoled = prefs[AmoledKey] ?: true
@@ -173,10 +180,10 @@ private fun IwaiMusicApp(accountRevision: Int) {
                     }
                 ) { screen ->
                     when (screen) {
-                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, { player.togglePlayback() }, { tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
+                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, player.history.toList(), { player.togglePlayback() }, { tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
                         Tab.SEARCH -> SearchScreen(query, { query = it }, animatedAccent, player)
                         Tab.LIBRARY -> LibraryScreen(animatedAccent, player)
-                        Tab.PLAYER -> PlayerScreen(animatedAccent, player, { audioPicker.launch(arrayOf("audio/*")) }, glass)
+                        Tab.PLAYER -> PlayerScreen(animatedAccent, player, { audioPicker.launch(arrayOf("audio/*")) }, { lyricsPicker.launch(arrayOf("text/plain", "application/octet-stream")) }, glass)
                         Tab.SETTINGS -> SettingsScreen(
                             selectedIndex = prefs[AccentKey] ?: 0,
                             onAccent = { index -> scope.launch { context.iwaiStore.edit { it[AccentKey] = index } } },
@@ -240,9 +247,12 @@ private fun ExpressiveAction(text: String, accent: Color, onClick: () -> Unit, i
 }
 
 @Composable
-private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: () -> Unit, openPlayer: () -> Unit, chooseAudio: () -> Unit) {
+private fun HomeScreen(
+    accent: Color, glass: Boolean, playing: Boolean, recent: List<IwaiQueueEntry>,
+    toggle: () -> Unit, openPlayer: () -> Unit, chooseAudio: () -> Unit
+) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(19.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        verticalArrangement = Arrangement.spacedBy(17.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Spacer(Modifier.height(8.dp))
             Text("Твоя музыка", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -254,12 +264,12 @@ private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: 
                 color = if (glass) Color.White.copy(alpha = .075f) else accent.copy(alpha = .13f),
                 border = BorderStroke(1.dp, if (glass) Color.White.copy(alpha = .16f) else accent.copy(alpha = .25f))) {
                 Column(Modifier.padding(23.dp)) {
-                    Text("ТВОЯ КОЛЛЕКЦИЯ", color = accent, fontSize = 11.sp, letterSpacing = 1.8.sp)
+                    Text("IWAI PLAYER", color = accent, fontSize = 11.sp, letterSpacing = 1.8.sp)
                     Spacer(Modifier.height(12.dp))
-                    Text("Любимые треки", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Быстрый доступ к музыке", color = Color.LightGray, fontSize = 13.sp)
+                    Text("Твоя коллекция", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Локальная музыка, плейлисты и история", color = Color.LightGray, fontSize = 13.sp)
                     Spacer(Modifier.height(18.dp))
-                    ExpressiveAction(if (playing) "Пауза" else "Слушать", accent, toggle) {
+                    ExpressiveAction(if (playing) "Пауза" else "Продолжить", accent, toggle) {
                         Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
                     }
                 }
@@ -267,22 +277,28 @@ private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: 
         }
         item {
             OutlinedButton(onClick = chooseAudio, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
-                Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Открыть музыку на устройстве")
+                Icon(Icons.Rounded.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Добавить музыку с устройства")
             }
         }
         item { Text("Недавно прослушанные", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) }
-        items(3) { index ->
-            val names = listOf("Вечерний вайб", "Atmosphere", "Уютные треки")
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { openPlayer() }.padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Surface(Modifier.size(56.dp), shape = RoundedCornerShape(17.dp), color = accent.copy(alpha = .18f)) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(26.dp)) }
+        if (recent.isEmpty()) {
+            item { Text("Здесь появятся треки, которые ты слушал.", color = Color.Gray, fontSize = 13.sp) }
+        } else {
+            items(recent.take(6).size) { index ->
+                val entry = recent[index]
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { openPlayer() }.padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Surface(Modifier.size(52.dp), shape = RoundedCornerShape(16.dp), color = accent.copy(alpha = .18f)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(25.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                        Text(entry.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(entry.artist, color = Color.Gray, fontSize = 12.sp, maxLines = 1)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
                 }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(names[index], color = Color.White, fontWeight = FontWeight.Medium)
-                    Text("Плейлист", color = Color.Gray, fontSize = 12.sp)
-                }
-                Icon(Icons.Rounded.ChevronRight, null, tint = Color.Gray)
             }
         }
     }
@@ -291,8 +307,8 @@ private fun HomeScreen(accent: Color, glass: Boolean, playing: Boolean, toggle: 
 @Composable
 private fun SearchScreen(query: String, onQuery: (String) -> Unit, accent: Color, player: IwaiPlayerState) {
     val results = remember(query, player.queue.toList(), player.favorites.toList()) {
-        (player.queue.toList() + player.favorites.toList()).distinctBy { it.uri }
-            .filter { query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) }
+        (player.queue.toList() + player.favorites.toList() + player.playlists.flatMap { it.entries }).distinctBy { it.uri }
+            .filter { query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) }
     }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Поиск по устройству", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
@@ -327,44 +343,81 @@ private fun SearchScreen(query: String, onQuery: (String) -> Unit, accent: Color
 @Composable
 private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
     var section by remember { mutableStateOf("Избранное") }
+    var showCreate by remember { mutableStateOf(false) }
+    var playlistName by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Text("Медиатека", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Избранное", "История", "Очередь").forEach { label ->
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Избранное", "История", "Очередь", "Плейлисты").forEach { label ->
                 FilterChip(selected = section == label, onClick = { section = label }, label = { Text(label) })
             }
         }
-        val entries = when (section) {
-            "История" -> player.history.toList()
-            "Очередь" -> player.queue.toList()
-            else -> player.favorites.toList()
-        }
-        if (entries.isEmpty()) {
-            Text(when (section) {
-                "История" -> "Здесь появятся недавно прослушанные треки."
-                "Очередь" -> "Очередь пока пуста."
-                else -> "Добавляй текущие треки в избранное из плеера."
-            }, color = Color.Gray, modifier = Modifier.padding(top = 18.dp))
+        if (section == "Плейлисты") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Мои плейлисты", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { playlistName = ""; showCreate = true }) {
+                    Icon(Icons.Rounded.Add, null); Text("Создать")
+                }
+            }
+            if (player.playlists.isEmpty()) {
+                Text("Создай первый плейлист. При создании можно сохранить текущую очередь.",
+                    color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(player.playlists.size) { index ->
+                        val playlist = player.playlists[index]
+                        Surface(shape = RoundedCornerShape(18.dp), color = Color.White.copy(alpha = .055f),
+                            modifier = Modifier.fillMaxWidth().clickable { player.playPlaylist(playlist.id) }) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.QueueMusic, null, tint = accent, modifier = Modifier.size(26.dp))
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(playlist.name, color = Color.White, fontWeight = FontWeight.Medium)
+                                    Text("${playlist.entries.size} треков", color = Color.Gray, fontSize = 12.sp)
+                                }
+                                IconButton(onClick = { player.addCurrentQueueToPlaylist(playlist.id) }) {
+                                    Icon(Icons.Rounded.PlaylistAdd, "Добавить очередь", tint = accent)
+                                }
+                                IconButton(onClick = { player.deletePlaylist(playlist.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, "Удалить плейлист", tint = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-                items(entries.size) { index ->
-                    val entry = entries[index]
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
-                        when (section) {
-                            "История" -> player.playHistory(index)
-                            "Очередь" -> player.playQueueEntry(index)
-                            else -> player.playFavorite(index)
-                        }
-                    }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = accent)
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(entry.title, color = Color.White, maxLines = 1)
-                            Text(entry.artist, color = Color.Gray, fontSize = 12.sp)
-                        }
-                        if (section == "Избранное") {
-                            IconButton(onClick = { player.removeFavorite(entry) }) {
-                                Icon(Icons.Rounded.Favorite, null, tint = accent)
+            val entries = when (section) {
+                "История" -> player.history.toList()
+                "Очередь" -> player.queue.toList()
+                else -> player.favorites.toList()
+            }
+            if (entries.isEmpty()) {
+                Text(when (section) {
+                    "История" -> "Здесь появятся недавно прослушанные треки."
+                    "Очередь" -> "Очередь пока пуста."
+                    else -> "Добавляй текущие треки в избранное из плеера."
+                }, color = Color.Gray, modifier = Modifier.padding(top = 18.dp))
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
+                    items(entries.size) { index ->
+                        val entry = entries[index]
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
+                            when (section) {
+                                "История" -> player.playHistory(index)
+                                "Очередь" -> player.playQueueEntry(index)
+                                else -> player.playFavorite(index)
+                            }
+                        }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = accent)
+                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                Text(entry.title, color = Color.White, maxLines = 1)
+                                Text(entry.artist, color = Color.Gray, fontSize = 12.sp)
+                            }
+                            if (section == "Избранное") {
+                                IconButton(onClick = { player.removeFavorite(entry) }) {
+                                    Icon(Icons.Rounded.Favorite, null, tint = accent)
+                                }
                             }
                         }
                     }
@@ -372,12 +425,43 @@ private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
             }
         }
     }
+    if (showCreate) {
+        AlertDialog(onDismissRequest = { showCreate = false },
+            title = { Text("Новый плейлист") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = playlistName, onValueChange = { playlistName = it },
+                        singleLine = true, label = { Text("Название") })
+                    Text("Треки текущей очереди будут добавлены автоматически.", color = Color.Gray, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    player.createPlaylist(playlistName, player.queue.toList())
+                    showCreate = false
+                    section = "Плейлисты"
+                }, enabled = playlistName.isNotBlank()) { Text("Создать") }
+            },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Отмена") } })
+    }
 }
 
 @Composable
-private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: () -> Unit, glass: Boolean) {
+private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: () -> Unit, importLyrics: () -> Unit, glass: Boolean) {
     var sliderPosition by remember(player.positionMs) { mutableFloatStateOf(player.positionMs.toFloat()) }
     var showQueue by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
+    var equalizerBandCount by remember { mutableIntStateOf(0) }
+    val equalizerLevels = remember { mutableStateListOf<Float>() }
+    val equalizerRange = remember { IwaiPlaybackService.equalizerLevelRange() }
+    LaunchedEffect(showEqualizer) {
+        if (showEqualizer) {
+            equalizerBandCount = IwaiPlaybackService.equalizerBandCount()
+            equalizerLevels.clear()
+            repeat(equalizerBandCount) { equalizerLevels.add(IwaiPlaybackService.equalizerBandLevel(it).toFloat()) }
+        }
+    }
     LaunchedEffect(player.isPlaying) {
         while (player.isPlaying) { player.refreshPosition(); delay(500) }
     }
@@ -387,13 +471,31 @@ private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: ()
             shape = RoundedCornerShape(32.dp), color = if (glass) Color.White.copy(alpha = .08f) else accent.copy(alpha = .15f),
             border = BorderStroke(1.dp, accent.copy(alpha = .25f))) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Album, null, tint = accent, modifier = Modifier.size(112.dp))
+                if (player.artworkData != null) {
+                    AsyncImage(model = player.artworkData, contentDescription = "Обложка трека", modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(Icons.Rounded.Album, null, tint = accent, modifier = Modifier.size(112.dp))
+                }
             }
         }
         Spacer(Modifier.height(20.dp))
         Text(player.title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         Text(player.artist, color = Color.Gray, fontSize = 13.sp, maxLines = 1)
-        Spacer(Modifier.height(16.dp))
+        if (player.playbackError != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Ошибка воспроизведения: ${player.playbackError}", color = Color(0xFFFF8A80), fontSize = 11.sp,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { player.retryPlayback() }) { Text("Повторить") }
+            }
+        }
+        if (player.hasLyrics) {
+            Text(player.currentLyric.ifBlank { "♪" }, color = Color.White, fontSize = 15.sp,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp), maxLines = 2)
+        } else {
+            Text("Синхронизированный текст можно импортировать из .lrc",
+                color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+        Spacer(Modifier.height(12.dp))
         Slider(value = if (player.durationMs > 0) sliderPosition.coerceIn(0f, player.durationMs.toFloat()) else 0f,
             onValueChange = { sliderPosition = it }, onValueChangeFinished = { player.seekTo(sliderPosition.toLong()) },
             valueRange = 0f..player.durationMs.coerceAtLeast(1L).toFloat(), enabled = player.durationMs > 0,
@@ -432,12 +534,78 @@ private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: ()
             TextButton(onClick = { showQueue = true }) {
                 Icon(Icons.Rounded.QueueMusic, null); Spacer(Modifier.width(6.dp)); Text("Очередь · ${player.queue.size}")
             }
+            TextButton(onClick = importLyrics) {
+                Icon(Icons.Rounded.Subtitles, null); Text("Текст")
+            }
+            TextButton(onClick = { showEqualizer = true }) {
+                Icon(Icons.Rounded.Tune, null); Text("EQ")
+            }
+            TextButton(onClick = { showSleepTimer = true }) {
+                Icon(Icons.Rounded.Bedtime, null)
+                Text(if (player.sleepRemainingSeconds > 0) "${player.sleepRemainingSeconds / 60} мин" else "Таймер")
+            }
         }
         OutlinedButton(onClick = chooseAudio, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
             Icon(Icons.Rounded.PlaylistAdd, null); Spacer(Modifier.width(8.dp)); Text("Добавить аудиофайлы")
         }
         Text(if (player.isConnected) "MediaSession подключена · очередь сохраняется" else "Подключение к системному плееру…",
             color = Color.Gray, fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+    if (showEqualizer) {
+        AlertDialog(onDismissRequest = { showEqualizer = false },
+            title = { Text("Эквалайзер") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (IwaiPlaybackService.equalizerAvailable()) "Включён" else "Недоступен на устройстве",
+                            color = Color.Gray, modifier = Modifier.weight(1f))
+                        Switch(checked = IwaiPlaybackService.equalizerEnabled(),
+                            onCheckedChange = { IwaiPlaybackService.setEqualizerEnabled(it) },
+                            enabled = IwaiPlaybackService.equalizerAvailable())
+                    }
+                    if (equalizerBandCount == 0) {
+                        Text("Системный аудиоэффект не поддерживается этим устройством.", color = Color.Gray)
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 330.dp)) {
+                            items(equalizerBandCount) { band ->
+                                Column {
+                                    Text("${IwaiPlaybackService.equalizerCenterFrequencyKhz(band)} kHz",
+                                        color = Color.White, fontSize = 12.sp)
+                                    Slider(
+                                        value = equalizerLevels.getOrElse(band) { 0f },
+                                        onValueChange = { value ->
+                                            equalizerLevels[band] = value
+                                            IwaiPlaybackService.setEqualizerBandLevel(band, value.toInt())
+                                        },
+                                        valueRange = equalizerRange.first.toFloat()..equalizerRange.last.toFloat()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showEqualizer = false }) { Text("Готово") } })
+    }
+    if (showSleepTimer) {
+        AlertDialog(onDismissRequest = { showSleepTimer = false },
+            title = { Text("Таймер сна") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Остановить воспроизведение через:", color = Color.Gray)
+                    listOf(15L, 30L, 45L, 60L, 90L).forEach { minutes ->
+                        TextButton(onClick = {
+                            player.startSleepTimer(minutes * 60L)
+                            showSleepTimer = false
+                        }, modifier = Modifier.fillMaxWidth()) { Text("$minutes минут") }
+                    }
+                    if (player.sleepRemainingSeconds > 0L) {
+                        Text("Осталось: ${player.sleepRemainingSeconds / 60} мин ${player.sleepRemainingSeconds % 60} сек", color = accent)
+                        TextButton(onClick = { player.cancelSleepTimer(); showSleepTimer = false }) { Text("Отключить таймер") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSleepTimer = false }) { Text("Закрыть") } })
     }
     if (showQueue) {
         AlertDialog(onDismissRequest = { showQueue = false },
@@ -454,6 +622,12 @@ private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: ()
                             Column(Modifier.weight(1f)) {
                                 Text(entry.title, color = Color.White, maxLines = 1)
                                 Text(entry.artist, color = Color.Gray, fontSize = 11.sp)
+                            }
+                            IconButton(enabled = index > 0, onClick = { player.moveQueueEntry(index, index - 1) }) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, "Переместить выше", tint = if (index > 0) Color.Gray else Color.DarkGray)
+                            }
+                            IconButton(enabled = index < player.queue.lastIndex, onClick = { player.moveQueueEntry(index, index + 1) }) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, "Переместить ниже", tint = if (index < player.queue.lastIndex) Color.Gray else Color.DarkGray)
                             }
                             IconButton(onClick = { player.removeQueueEntry(index) }) {
                                 Icon(Icons.Rounded.Close, "Удалить из очереди", tint = Color.Gray)
