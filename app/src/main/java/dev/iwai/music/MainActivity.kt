@@ -76,11 +76,12 @@ private val accents = listOf(
 
 class MainActivity : ComponentActivity() {
     private val oauthScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var accountRevision by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleOAuthIntent(intent)
-        setContent { IwaiMusicApp() }
+        setContent { IwaiMusicApp(accountRevision) }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
         if (callback.scheme != "iwai") return
         oauthScope.launch {
             val result = YandexOAuth.complete(this@MainActivity, callback, BuildConfig.YANDEX_CLIENT_ID)
+            if (result.isSuccess) accountRevision++
             Toast.makeText(
                 this@MainActivity,
                 if (result.isSuccess) "Яндекс ID подключён" else "Ошибка входа: ${result.exceptionOrNull()?.message}",
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun IwaiMusicApp() {
+private fun IwaiMusicApp(accountRevision: Int) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs by context.iwaiStore.data.collectAsState(initial = androidx.datastore.preferences.core.emptyPreferences())
@@ -177,7 +179,7 @@ private fun IwaiMusicApp() {
                             hasWallpaper = wallpaper != null,
                             chooseWallpaper = { picker.launch(arrayOf("image/*")) },
                             clearWallpaper = { scope.launch { context.iwaiStore.edit { it.remove(WallpaperKey) } } },
-                            yandexConnected = SecureTokenStore.hasToken(context),
+                            yandexConnected = remember(accountRevision) { SecureTokenStore.hasToken(context) },
                             onYandexLogin = {
                                 if (!YandexOAuth.begin(context, BuildConfig.YANDEX_CLIENT_ID)) {
                                     Toast.makeText(context, "Добавь YANDEX_CLIENT_ID в Gradle properties и пересобери APK", Toast.LENGTH_LONG).show()
