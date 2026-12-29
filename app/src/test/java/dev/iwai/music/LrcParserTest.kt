@@ -28,14 +28,26 @@ class LrcParserTest {
 
     @Test
     fun parsesWholeSecondsAndKeepsZeroTimestamp() {
-        val result = LrcParser.parse("[00:00]Intro\\n[99:59.999]Outro")
+        val result = LrcParser.parse("[00:00]Intro\n[99:59.999]Outro")
         assertEquals(listOf(0L to "Intro", 5_999_999L to "Outro"), result)
     }
 
     @Test
     fun ignoresTimestampOnlyLinesAndMalformedTimestampShapes() {
-        val result = LrcParser.parse("[00:01.00]\\n[0:1]bad\\n[00:02.00]  next line  ")
+        val result = LrcParser.parse("[00:01.00]\n[0:1]bad\n[00:02.00]  next line  ")
         assertEquals(listOf(2_000L to "next line"), result)
+    }
+
+    @Test
+    fun appliesPositiveOffsetToEveryLine() {
+        val result = LrcParser.parse("[offset:+1500]\n[00:01.00]first\n[00:02.25]second")
+        assertEquals(listOf(2_500L to "first", 3_750L to "second"), result)
+    }
+
+    @Test
+    fun appliesNegativeOffsetAndClampsAtZero() {
+        val result = LrcParser.parse("[offset:-1200]\n[00:00.50]first\n[00:02.00]second")
+        assertEquals(listOf(0L to "first", 800L to "second"), result)
     }
 
     @Test
