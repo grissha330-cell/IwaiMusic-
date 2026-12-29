@@ -22,10 +22,11 @@ Yandex ID profile sync is account identity data only; it is not a Yandex Music p
 
 ## Configure Yandex OAuth
 
-1. Register an OAuth application in Yandex ID.
-2. Register the exact redirect URI iwai://oauth/callback.
-3. Add YANDEX_CLIENT_ID=... to local Gradle properties.
-4. Build with gradle assembleDebug.
+1. Register an OAuth application in Yandex ID as an app for user login.
+2. Enable the Yandex ID permissions `login:info` and `login:avatar` for the app; the app requests only these profile fields.
+3. Register the exact redirect URI `iwai://oauth/callback`.
+4. Add `YANDEX_CLIENT_ID=...` to local Gradle properties.
+5. Build with `gradle assembleDebug`.
 
 Never commit an OAuth client secret, access token, or refresh token. The app does not collect Yandex passwords.
 
