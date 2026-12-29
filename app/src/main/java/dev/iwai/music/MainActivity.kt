@@ -112,6 +112,34 @@ private fun IwaiMusicApp(accountRevision: Int, onAccountChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs by context.iwaiStore.data.collectAsState(initial = androidx.datastore.preferences.core.emptyPreferences())
+    var yandexProfile by remember { mutableStateOf<YandexProfile?>(null) }
+    var yandexProfileLoading by remember { mutableStateOf(false) }
+    var yandexProfileError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(accountRevision) {
+        if (!SecureTokenStore.hasToken(context)) {
+            yandexProfile = null
+            yandexProfileError = null
+            yandexProfileLoading = false
+        } else {
+            yandexProfileLoading = true
+            yandexProfileError = null
+            YandexOAuth.fetchProfile(context)
+                .onSuccess { yandexProfile = it }
+                .onFailure { yandexProfileError = it.message ?: "Не удалось обновить профиль" }
+            yandexProfileLoading = false
+        }
+    }
+    val refreshYandexProfile = {
+        scope.launch {
+            yandexProfileLoading = true
+            yandexProfileError = null
+            YandexOAuth.fetchProfile(context)
+                .onSuccess { yandexProfile = it }
+                .onFailure { yandexProfileError = it.message ?: "Не удалось обновить профиль" }
+            yandexProfileLoading = false
+        }
+    }
     var tab by remember { mutableStateOf(Tab.HOME) }
     val player = rememberIwaiPlayerState()
     var query by remember { mutableStateOf("") }
@@ -197,6 +225,10 @@ private fun IwaiMusicApp(accountRevision: Int, onAccountChanged: () -> Unit) {
                             chooseWallpaper = { picker.launch(arrayOf("image/*")) },
                             clearWallpaper = { scope.launch { context.iwaiStore.edit { it.remove(WallpaperKey) } } },
                             yandexConnected = remember(accountRevision) { SecureTokenStore.hasToken(context) },
+                            yandexProfile = yandexProfile,
+                            yandexProfileLoading = yandexProfileLoading,
+                            yandexProfileError = yandexProfileError,
+                            onYandexRefresh = refreshYandexProfile,
                             onYandexLogin = {
                                 if (!YandexOAuth.begin(context, BuildConfig.YANDEX_CLIENT_ID)) {
                                     Toast.makeText(context, "Добавь YANDEX_CLIENT_ID в Gradle properties и пересобери APK", Toast.LENGTH_LONG).show()
@@ -715,7 +747,9 @@ private fun SettingsScreen(
     amoled: Boolean, onAmoled: (Boolean) -> Unit,
     glass: Boolean, onGlass: (Boolean) -> Unit,
     hasWallpaper: Boolean, chooseWallpaper: () -> Unit, clearWallpaper: () -> Unit,
-    yandexConnected: Boolean, onYandexLogin: () -> Unit, onYandexLogout: () -> Unit
+    yandexConnected: Boolean,
+    yandexProfile: YandexProfile?, yandexProfileLoading: Boolean, yandexProfileError: String?,
+    onYandexRefresh: () -> Unit, onYandexLogin: () -> Unit, onYandexLogout: () -> Unit
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
@@ -759,12 +793,62 @@ private fun SettingsScreen(
             HorizontalDivider(color = Color.White.copy(alpha = .10f))
             Text("Аккаунт", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                if (yandexConnected) "Яндекс ID подключён. Токен зашифрован Android Keystore."
+                if (yandexConnected) "Яндекс ID подключён. Токен хранится в Android Keystore."
                 else "Подключение через официальный OAuth Яндекс ID.",
                 color = Color.Gray, fontSize = 12.sp
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(12.dp))
             if (yandexConnected) {
+                if (yandexProfile != null) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                            .background(Color.White.copy(alpha = .055f)).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (yandexProfile.avatarUrl != null) {
+                            AsyncImage(
+                                model = yandexProfile.avatarUrl,
+                                contentDescription = "Аватар профиля Яндекса",
+                                modifier = Modifier.size(56.dp).clip(CircleShape)
+                            )
+                        } else {
+                            Surface(modifier = Modifier.size(56.dp), shape = CircleShape,
+                                color = Color.White.copy(alpha = .09f)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.AccountCircle, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(yandexProfile.displayName ?: yandexProfile.login,
+                                color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("@${yandexProfile.login}", color = Color.Gray, fontSize = 12.sp)
+                            Text("ID: ${yandexProfile.id}", color = Color.Gray, fontSize = 10.sp)
+                        }
+                    }
+                } else if (yandexProfileLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Синхронизация профиля…", color = Color.Gray, fontSize = 12.sp)
+                    }
+                } else if (yandexProfileError != null) {
+                    Text(yandexProfileError, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                } else {
+                    Text("Профиль ещё не загружен.", color = Color.Gray, fontSize = 12.sp)
+                }
+                Text("Синхронизируются доступные данные Яндекс ID. Это не синхронизация подписки, музыки, лайков или плейлистов Яндекс Музыки.",
+                    color = Color.Gray, fontSize = 11.sp)
+                OutlinedButton(
+                    onClick = onYandexRefresh, enabled = !yandexProfileLoading,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)
+                ) {
+                    if (yandexProfileLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Refresh, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Обновить профиль")
+                }
                 OutlinedButton(onClick = onYandexLogout, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {
                     Text("Отключить аккаунт")
                 }
