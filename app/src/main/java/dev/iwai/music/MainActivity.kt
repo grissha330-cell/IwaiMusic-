@@ -124,9 +124,11 @@ private fun IwaiMusicApp(accountRevision: Int) {
     }
     val lyricsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val imported = player.importLyrics(uri)
-            Toast.makeText(context, if (imported) "Текст песни импортирован" else "Не удалось прочитать .lrc для текущего трека",
-                Toast.LENGTH_LONG).show()
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            player.importLyrics(uri) { imported ->
+                Toast.makeText(context, if (imported) "Текст песни импортирован" else "Не удалось прочитать .lrc для текущего трека",
+                    Toast.LENGTH_LONG).show()
+            }
         }
     }
 
