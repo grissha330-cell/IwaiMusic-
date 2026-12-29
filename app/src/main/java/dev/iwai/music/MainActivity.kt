@@ -347,6 +347,9 @@ private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
     var section by remember { mutableStateOf("Избранное") }
     var showCreate by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("") }
+    var editingPlaylistId by remember { mutableStateOf<String?>(null) }
+    var editingPlaylistName by remember { mutableStateOf("") }
+    var managingPlaylistId by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Text("Медиатека", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
@@ -376,6 +379,12 @@ private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
                                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(playlist.name, color = Color.White, fontWeight = FontWeight.Medium)
                                     Text("${playlist.entries.size} треков", color = Color.Gray, fontSize = 12.sp)
+                                }
+                                IconButton(onClick = { editingPlaylistId = playlist.id; editingPlaylistName = playlist.name }) {
+                                    Icon(Icons.Rounded.Edit, "Переименовать плейлист", tint = Color.Gray)
+                                }
+                                IconButton(onClick = { managingPlaylistId = playlist.id }) {
+                                    Icon(Icons.Rounded.List, "Состав плейлиста", tint = Color.Gray)
                                 }
                                 IconButton(onClick = { player.addCurrentQueueToPlaylist(playlist.id) }) {
                                     Icon(Icons.Rounded.PlaylistAdd, "Добавить очередь", tint = accent)
@@ -445,6 +454,49 @@ private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
                 }, enabled = playlistName.isNotBlank()) { Text("Создать") }
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Отмена") } })
+    }
+    val editingId = editingPlaylistId
+    if (editingId != null) {
+        AlertDialog(onDismissRequest = { editingPlaylistId = null },
+            title = { Text("Переименовать плейлист") },
+            text = {
+                OutlinedTextField(value = editingPlaylistName, onValueChange = { editingPlaylistName = it },
+                    singleLine = true, label = { Text("Название") })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    player.renamePlaylist(editingId, editingPlaylistName)
+                    editingPlaylistId = null
+                }, enabled = editingPlaylistName.isNotBlank()) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { editingPlaylistId = null }) { Text("Отмена") } })
+    }
+    val managedPlaylist = player.playlists.firstOrNull { it.id == managingPlaylistId }
+    if (managedPlaylist != null) {
+        AlertDialog(onDismissRequest = { managingPlaylistId = null },
+            title = { Text(managedPlaylist.name) },
+            text = {
+                if (managedPlaylist.entries.isEmpty()) {
+                    Text("В плейлисте пока нет треков.", color = Color.Gray)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        items(managedPlaylist.entries.size) { index ->
+                            val entry = managedPlaylist.entries[index]
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.title, color = Color.White, maxLines = 1)
+                                    Text(entry.artist, color = Color.Gray, fontSize = 11.sp, maxLines = 1)
+                                }
+                                IconButton(onClick = { player.removeEntryFromPlaylist(managedPlaylist.id, entry.uri) }) {
+                                    Icon(Icons.Rounded.Close, "Удалить трек из плейлиста", tint = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { managingPlaylistId = null }) { Text("Готово") } })
     }
 }
 
