@@ -368,7 +368,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
                 runCatching {
                     val text = context.contentResolver.openInputStream(uri)
                         ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching null
-                    val parsed = parseLrc(text)
+                    val parsed = LrcParser.parse(text)
                     if (parsed.isEmpty()) null else text to parsed
                 }.getOrNull()
             }
@@ -390,24 +390,9 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     private fun loadLyricsForCurrentTrack() {
         val track = currentEntry()
         val text = track?.let { store.getString("lyrics_${it.uri.hashCode()}", null) }
-        lyricLines = text?.let(::parseLrc).orEmpty()
+        lyricLines = text?.let(LrcParser::parse).orEmpty()
         hasLyrics = lyricLines.isNotEmpty()
         currentLyric = lyricLines.lastOrNull { it.first <= positionMs }?.second.orEmpty()
-    }
-
-    private fun parseLrc(text: String): List<Pair<Long, String>> {
-        val pattern = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]")
-        return text.lineSequence().flatMap { line ->
-            val matches = pattern.findAll(line).toList()
-            val lyric = line.replace(pattern, "").trim()
-            if (lyric.isBlank()) emptySequence()
-            else matches.asSequence().map { match ->
-                val minutes = match.groupValues[1].toLong()
-                val seconds = match.groupValues[2].toLong()
-                val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
-                (minutes * 60_000L + seconds * 1_000L + fraction) to lyric
-            }
-        }.sortedBy { it.first }.toList()
     }
 
     private fun playSingle(entry: IwaiQueueEntry) {
