@@ -52,13 +52,13 @@ class LrcParserTest {
 
     @Test
     fun saturatesExtremePositiveOffsetWithoutOverflow() {
-        val result = LrcParser.parse("[offset:9223372036854775807]\\n[00:01.00]line")
+        val result = LrcParser.parse("[offset:9223372036854775807]\n[00:01.00]line")
         assertEquals(listOf(Long.MAX_VALUE to "line"), result)
     }
 
     @Test
     fun clampsExtremeNegativeOffsetToZeroWithoutOverflow() {
-        val result = LrcParser.parse("[offset:-9223372036854775808]\\n[99:59.999]line")
+        val result = LrcParser.parse("[offset:-9223372036854775808]\n[99:59.999]line")
         assertEquals(listOf(0L to "line"), result)
     }
 
