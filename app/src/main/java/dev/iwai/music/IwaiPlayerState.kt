@@ -530,7 +530,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     private fun persistQueue() {
         val json = JSONArray()
         queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album)) }
-        store.edit().putString("queue", json.toString()).apply()
+        val activeIndex = controller?.currentMediaItemIndex?.takeIf { it >= 0 } ?: currentIndex.coerceAtLeast(0)
+        store.edit().putString("queue", json.toString()).putInt("queue_index", activeIndex).apply()
     }
 
     private fun upsertLibrary(entries: List<IwaiQueueEntry>) {
@@ -591,24 +592,31 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     private fun restoreQueue() {
         timerScope.launch {
             val saved = queue.toList()
+            val savedIndex = store.getInt("queue_index", 0).coerceAtLeast(0)
             val valid = withContext(Dispatchers.IO) {
-                saved.filter { entry ->
-                    runCatching {
+                saved.mapIndexedNotNull { originalIndex, entry ->
+                    val canRead = runCatching {
                         context.contentResolver.openFileDescriptor(Uri.parse(entry.uri), "r")
                             ?.use { true } ?: false
                     }.getOrDefault(false)
-                }.map { entry ->
-                    if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                    if (!canRead) return@mapIndexedNotNull null
+                    val playable = if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                    originalIndex to playable
                 }
             }
             val active = controller ?: return@launch
             if (active.mediaItemCount != 0) return@launch
             if (valid.isEmpty()) {
                 queue.clear()
+                currentIndex = -1
                 persistQueue()
                 return@launch
             }
-            active.setMediaItems(valid.map(::toMediaItem))
+            // If the previously selected file is no longer accessible, resume at the next valid item.
+            val restoredIndex = valid.indexOfFirst { (originalIndex, _) -> originalIndex >= savedIndex }
+                .takeIf { it >= 0 } ?: valid.lastIndex
+            active.setMediaItems(valid.map { it.second }.map(::toMediaItem))
+            active.seekToDefaultPosition(restoredIndex)
             active.prepare()
             syncQueueFromController()
             persistQueue()
