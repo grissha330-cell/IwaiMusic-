@@ -236,13 +236,20 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     fun playPlaylist(id: String) {
         val playlist = playlists.firstOrNull { it.id == id } ?: return
-        val active = controller ?: return
         if (playlist.entries.isEmpty()) return
-        active.setMediaItems(playlist.entries.map(::toMediaItem))
-        active.prepare()
-        active.play()
-        syncQueueFromController()
-        persistQueue()
+        timerScope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                playlist.entries.map { entry ->
+                    if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                }
+            }
+            val active = controller ?: return@launch
+            active.setMediaItems(entries.map(::toMediaItem))
+            active.prepare()
+            active.play()
+            syncQueueFromController()
+            persistQueue()
+        }
     }
 
     fun startSleepTimer(seconds: Long) {
@@ -404,13 +411,18 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     private fun playSingle(entry: IwaiQueueEntry) {
-        val active = controller ?: return
-        playbackError = null
-        active.setMediaItem(toMediaItem(entry))
-        active.prepare()
-        active.play()
-        syncQueueFromController()
-        persistQueue()
+        timerScope.launch {
+            val playable = if (entry.artwork != null) entry else entry.copy(
+                artwork = withContext(Dispatchers.IO) { readArtwork(entry.uri) }
+            )
+            val active = controller ?: return@launch
+            playbackError = null
+            active.setMediaItem(toMediaItem(playable))
+            active.prepare()
+            active.play()
+            syncQueueFromController()
+            persistQueue()
+        }
     }
 
     private fun currentEntry(): IwaiQueueEntry? {
@@ -489,6 +501,18 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         }
     }
 
+    private fun readArtwork(uri: String): ByteArray? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, Uri.parse(uri))
+            retriever.embeddedPicture
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     private fun toMediaItem(entry: IwaiQueueEntry): MediaItem {
         val metadata = MediaMetadata.Builder().setTitle(entry.title).setArtist(entry.artist)
             .setAlbumTitle(entry.album)
@@ -549,12 +573,29 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     private fun restoreQueue() {
-        val active = controller ?: return
-        val valid = queue.filter { runCatching { context.contentResolver.openFileDescriptor(Uri.parse(it.uri), "r")?.use { fd -> true } ?: false }.getOrDefault(false) }
-        if (valid.isNotEmpty()) {
+        timerScope.launch {
+            val saved = queue.toList()
+            val valid = withContext(Dispatchers.IO) {
+                saved.filter { entry ->
+                    runCatching {
+                        context.contentResolver.openFileDescriptor(Uri.parse(entry.uri), "r")
+                            ?.use { true } ?: false
+                    }.getOrDefault(false)
+                }.map { entry ->
+                    if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                }
+            }
+            val active = controller ?: return@launch
+            if (active.mediaItemCount != 0) return@launch
+            if (valid.isEmpty()) {
+                queue.clear()
+                persistQueue()
+                return@launch
+            }
             active.setMediaItems(valid.map(::toMediaItem))
             active.prepare()
             syncQueueFromController()
+            persistQueue()
         }
     }
 }
