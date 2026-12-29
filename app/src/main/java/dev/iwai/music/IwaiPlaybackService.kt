@@ -89,7 +89,6 @@ class IwaiPlaybackService : MediaSessionService() {
                 .onSuccess {
                     // Persist only the user-adjusted band; other bands keep their device defaults.
                     // The service restores values after recreating the audio session.
-                    equalizer.javaClass // Keep the operation guarded against unsupported effects.
                     pendingPreferences?.edit()?.putInt("$EQ_BAND_PREFIX$band", safeLevel)?.apply()
                 }
         }
