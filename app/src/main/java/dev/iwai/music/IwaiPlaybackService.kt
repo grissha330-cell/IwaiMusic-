@@ -15,7 +15,7 @@ import androidx.media3.session.MediaSessionService
 class IwaiPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
-    @OptIn(UnstableApi::class)
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
     override fun onCreate() {
         super.onCreate()
         val sessionId = (getSystemService(AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
