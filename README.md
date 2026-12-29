@@ -14,10 +14,11 @@ A Kotlin + Jetpack Compose Android music player with Media3 playback, local libr
 - Device audio-effect equalizer integration when the Android device exposes a compatible Equalizer effect.
 - Playback error display and retry action.
 - Yandex ID Authorization Code + PKCE, state validation, and AES-GCM token storage using Android Keystore.
+- Yandex ID profile sync through the documented `login.yandex.ru/info` endpoint: account ID, login, and optional display name/avatar when the OAuth app has the corresponding permissions. The profile is fetched on app open after sign-in and can be refreshed manually.
 
 ## Yandex Music catalogue limitation
 
-Yandex ID authentication does not grant access to Yandex Music catalogue or streaming. This project does not scrape private endpoints or claim catalogue playback is implemented. In-app Yandex catalogue search, albums, playlists, and streaming require a documented, authorized interface and the required permissions. Until then, the player plays local files selected by the user.
+Yandex ID profile sync is account identity data only; it is not a Yandex Music profile integration. It does not expose Music Plus subscription status, liked tracks, listening history, personal playlists, or recommendations. Yandex ID authentication does not grant access to the Yandex Music catalogue or streaming. This project does not scrape private endpoints or claim catalogue playback is implemented. In-app Yandex catalogue search, albums, playlists, and streaming require a documented, authorized interface and the required permissions. Until then, the player plays local files selected by the user.
 
 ## Configure Yandex OAuth
 
