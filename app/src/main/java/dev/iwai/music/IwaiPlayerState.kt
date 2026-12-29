@@ -68,6 +68,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     var currentIndex by mutableStateOf(-1)
         private set
     val queue = mutableStateListOf<IwaiQueueEntry>()
+    val library = mutableStateListOf<IwaiQueueEntry>()
     val history = mutableStateListOf<IwaiQueueEntry>()
     val favorites = mutableStateListOf<IwaiQueueEntry>()
     val playlists = mutableStateListOf<IwaiPlaylist>()
@@ -154,6 +155,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         if (uris.isEmpty()) return
         timerScope.launch {
             val entries = withContext(Dispatchers.IO) { uris.map(::readAudioMetadata) }
+            upsertLibrary(entries)
             val active = controller
             if (active == null) {
                 queue.clear()
@@ -419,6 +421,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             val playable = if (entry.artwork != null) entry else entry.copy(
                 artwork = withContext(Dispatchers.IO) { readArtwork(entry.uri) }
             )
+            upsertLibrary(listOf(playable))
             val active = controller ?: return@launch
             playbackError = null
             active.setMediaItem(toMediaItem(playable))
@@ -530,6 +533,14 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         store.edit().putString("queue", json.toString()).apply()
     }
 
+    private fun upsertLibrary(entries: List<IwaiQueueEntry>) {
+        entries.forEach { entry ->
+            val index = library.indexOfFirst { it.uri == entry.uri }
+            if (index >= 0) library[index] = entry else library.add(0, entry)
+        }
+        persistEntries("library", library)
+    }
+
     private fun persistEntries(key: String, entries: List<IwaiQueueEntry>) {
         val json = JSONArray()
         entries.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album)) }
@@ -545,6 +556,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }.getOrDefault(emptyList())
 
     private fun loadSavedCollections() {
+        library.addAll(parseEntries("library"))
         history.addAll(parseEntries("history"))
         favorites.addAll(parseEntries("favorites"))
         queue.addAll(parseEntries("queue"))
