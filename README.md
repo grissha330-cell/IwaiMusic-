@@ -5,9 +5,9 @@ A Kotlin + Jetpack Compose Android music player with Media3 playback, local libr
 ## Implemented
 
 - Material 3 Compose interface, animated navigation, 16 accent palettes, AMOLED mode, glass mode, and selectable wallpaper.
-- Local multi-file audio import through Android's Storage Access Framework; persisted URI permissions.
+- Local multi-file audio import through Android's Storage Access Framework; persisted URI permissions and a durable searchable library of imported tracks.
 - Media3 ExoPlayer + MediaSessionService, system media controls, playback notification, seek, previous/next, shuffle, and repeat-one/repeat-all/off.
-- Persistent play queue, queue reorder/removal, favorites, listening history, and user-created local playlists.
+- Persistent play queue, queue reorder/removal, favorites, listening history, searchable imported library, and user-created local playlists.
 - Local audio metadata extraction (title, artist, album) and embedded cover-art display when available.
 - Sleep timer with 15/30/45/60/90 minute presets; timer deadline survives app restarts within the same device boot.
 - Local synchronized lyrics import from LRC files, saved per audio track and synchronized to playback position.
