@@ -26,7 +26,12 @@ internal object LrcParser {
                     if (seconds !in 0L..59L) return@mapNotNull null
                     val fraction = match.groupValues[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0L
                     val timestamp = minutes * 60_000L + seconds * 1_000L + fraction
-                    (timestamp + offsetMs).coerceAtLeast(0L) to lyric
+                    val adjustedTimestamp = when {
+                        offsetMs > 0L && timestamp > Long.MAX_VALUE - offsetMs -> Long.MAX_VALUE
+                        offsetMs < 0L && timestamp < Long.MIN_VALUE - offsetMs -> Long.MIN_VALUE
+                        else -> timestamp + offsetMs
+                    }
+                    adjustedTimestamp.coerceAtLeast(0L) to lyric
                 }
             }
         }.sortedBy { it.first }.toList()
