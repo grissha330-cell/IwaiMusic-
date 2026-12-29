@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleOAuthIntent(intent)
-        setContent { IwaiMusicApp(accountRevision) }
+        setContent { IwaiMusicApp(accountRevision) { accountRevision++ } }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun IwaiMusicApp(accountRevision: Int) {
+private fun IwaiMusicApp(accountRevision: Int, onAccountChanged: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs by context.iwaiStore.data.collectAsState(initial = androidx.datastore.preferences.core.emptyPreferences())
@@ -204,7 +204,7 @@ private fun IwaiMusicApp(accountRevision: Int) {
                             },
                             onYandexLogout = {
                                 SecureTokenStore.clear(context)
-                                accountRevision++
+                                onAccountChanged()
                                 Toast.makeText(context, "Аккаунт отключён", Toast.LENGTH_SHORT).show()
                             }
                         )
