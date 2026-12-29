@@ -258,14 +258,18 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             cancelSleepTimer()
             return
         }
-        val safeSeconds = seconds.coerceAtMost(Long.MAX_VALUE / 1_000L)
-        startSleepTimerUntil(SystemClock.elapsedRealtime() + safeSeconds * 1_000L)
+        val now = SystemClock.elapsedRealtime()
+        val safeSeconds = seconds.coerceAtMost((Long.MAX_VALUE - now) / 1_000L)
+        startSleepTimerUntil(now + safeSeconds * 1_000L)
     }
 
     private fun startSleepTimerUntil(deadline: Long) {
         sleepTimerJob?.cancel()
         sleepDeadline = deadline
-        store.edit().putLong("sleep_deadline", deadline).apply()
+        store.edit()
+            .putLong("sleep_deadline", deadline)
+            .putLong("sleep_boot_epoch", System.currentTimeMillis() - SystemClock.elapsedRealtime())
+            .apply()
         sleepTimerJob = timerScope.launch {
             while (true) {
                 val remainingMs = (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -275,7 +279,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             }
             controller?.pause()
             sleepRemainingSeconds = 0L
-            store.edit().remove("sleep_deadline").apply()
+            store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
             sleepTimerJob = null
         }
     }
@@ -285,13 +289,20 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         sleepTimerJob = null
         sleepDeadline = 0L
         sleepRemainingSeconds = 0L
-        store.edit().remove("sleep_deadline").apply()
+        store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
     }
 
     private fun restoreSleepTimer() {
         val deadline = store.getLong("sleep_deadline", 0L)
-        if (deadline > SystemClock.elapsedRealtime()) startSleepTimerUntil(deadline)
-        else store.edit().remove("sleep_deadline").apply()
+        val savedBootEpoch = store.getLong("sleep_boot_epoch", Long.MIN_VALUE)
+        val currentBootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        val sameBoot = savedBootEpoch != Long.MIN_VALUE &&
+            kotlin.math.abs(currentBootEpoch - savedBootEpoch) < 5_000L
+        if (sameBoot && deadline > SystemClock.elapsedRealtime()) {
+            startSleepTimerUntil(deadline)
+        } else {
+            store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
+        }
     }
 
     fun toggleShuffle() {
