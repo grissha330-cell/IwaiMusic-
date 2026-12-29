@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -253,16 +254,24 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     fun startSleepTimer(seconds: Long) {
-        cancelSleepTimer()
-        if (seconds <= 0L) return
-        sleepDeadline = System.currentTimeMillis() + seconds * 1000L
-        store.edit().putLong("sleep_deadline", sleepDeadline).apply()
+        if (seconds <= 0L) {
+            cancelSleepTimer()
+            return
+        }
+        val safeSeconds = seconds.coerceAtMost(Long.MAX_VALUE / 1_000L)
+        startSleepTimerUntil(SystemClock.elapsedRealtime() + safeSeconds * 1_000L)
+    }
+
+    private fun startSleepTimerUntil(deadline: Long) {
+        sleepTimerJob?.cancel()
+        sleepDeadline = deadline
+        store.edit().putLong("sleep_deadline", deadline).apply()
         sleepTimerJob = timerScope.launch {
             while (true) {
-                val remaining = ((sleepDeadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L)
-                sleepRemainingSeconds = remaining
-                if (remaining <= 0L) break
-                delay(1000L)
+                val remainingMs = (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                sleepRemainingSeconds = (remainingMs + 999L) / 1_000L
+                if (remainingMs <= 0L) break
+                delay(minOf(1_000L, remainingMs))
             }
             controller?.pause()
             sleepRemainingSeconds = 0L
@@ -281,8 +290,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     private fun restoreSleepTimer() {
         val deadline = store.getLong("sleep_deadline", 0L)
-        val remaining = deadline - System.currentTimeMillis()
-        if (remaining > 0L) startSleepTimer(remaining / 1000L)
+        if (deadline > SystemClock.elapsedRealtime()) startSleepTimerUntil(deadline)
         else store.edit().remove("sleep_deadline").apply()
     }
 
