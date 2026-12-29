@@ -1,0 +1,33 @@
+package dev.iwai.music
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LrcParserTest {
+    @Test
+    fun parsesMultipleTimestampsAndSortsPlaybackOrder() {
+        val result = LrcParser.parse("[00:10.00][00:02.50]A line")
+        assertEquals(listOf(2_500L to "A line", 10_000L to "A line"), result)
+    }
+
+    @Test
+    fun supportsCentisecondAndMillisecondFractions() {
+        val result = LrcParser.parse("[01:02.3]one\n[01:03.45]two\n[01:04.456]three")
+        assertEquals(
+            listOf(62_300L to "one", 63_450L to "two", 64_456L to "three"),
+            result
+        )
+    }
+
+    @Test
+    fun ignoresMetadataAndInvalidSecondValues() {
+        val result = LrcParser.parse("[ar:Artist]\n[00:60.00]invalid\n[00:05.00]valid")
+        assertEquals(listOf(5_000L to "valid"), result)
+    }
+
+    @Test
+    fun returnsEmptyWhenThereAreNoTimedLyrics() {
+        assertTrue(LrcParser.parse("[ti:Title]\nplain text").isEmpty())
+    }
+}
