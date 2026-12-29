@@ -12,10 +12,10 @@ import androidx.media3.session.MediaSessionService
 /**
  * Media3 playback engine. Audio effects are attached to a generated audio session.
  */
-@UnstableApi
 class IwaiPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
+    @UnstableApi
     override fun onCreate() {
         super.onCreate()
         val sessionId = (getSystemService(AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
@@ -36,6 +36,7 @@ class IwaiPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    @UnstableApi
     override fun onDestroy() {
         runCatching { activeEqualizer?.release() }
         activeEqualizer = null
