@@ -32,6 +32,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+internal fun resolveRestoredQueueIndex(validOriginalIndices: List<Int>, savedIndex: Int): Int? {
+    if (validOriginalIndices.isEmpty()) return null
+    val safeSavedIndex = savedIndex.coerceAtLeast(0)
+    return validOriginalIndices.indexOfFirst { it >= safeSavedIndex }
+        .takeIf { it >= 0 } ?: validOriginalIndices.lastIndex
+}
+
 data class IwaiQueueEntry(val uri: String, val title: String, val artist: String, val album: String = "", val artwork: ByteArray? = null)
 data class IwaiPlaylist(val id: String, val name: String, val entries: List<IwaiQueueEntry>)
 
@@ -94,6 +101,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncState()
+            // Keep the selected queue item durable, including manual skips and automatic transitions.
+            persistQueue()
             rememberCurrentInHistory()
             loadLyricsForCurrentTrack()
         }
@@ -606,15 +615,14 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             }
             val active = controller ?: return@launch
             if (active.mediaItemCount != 0) return@launch
-            if (valid.isEmpty()) {
+            // If the selected file is unavailable, resume at the next valid item.
+            val restoredIndex = resolveRestoredQueueIndex(valid.map { it.first }, savedIndex)
+            if (restoredIndex == null) {
                 queue.clear()
                 currentIndex = -1
                 persistQueue()
                 return@launch
             }
-            // If the previously selected file is no longer accessible, resume at the next valid item.
-            val restoredIndex = valid.indexOfFirst { (originalIndex, _) -> originalIndex >= savedIndex }
-                .takeIf { it >= 0 } ?: valid.lastIndex
             active.setMediaItems(valid.map { it.second }.map(::toMediaItem))
             active.seekToDefaultPosition(restoredIndex)
             active.prepare()
