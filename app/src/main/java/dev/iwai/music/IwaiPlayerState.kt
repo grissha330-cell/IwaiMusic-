@@ -275,7 +275,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         sleepTimerJob = timerScope.launch {
             while (true) {
                 val remainingMs = (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                sleepRemainingSeconds = (remainingMs + 999L) / 1_000L
+                sleepRemainingSeconds = remainingMs / 1_000L + if (remainingMs % 1_000L == 0L) 0L else 1L
                 if (remainingMs <= 0L) break
                 delay(minOf(1_000L, remainingMs))
             }
