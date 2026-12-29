@@ -46,6 +46,7 @@ object YandexOAuth {
         val uri = Uri.parse(AUTHORIZE_URL).buildUpon()
             .appendQueryParameter("response_type", "code")
             .appendQueryParameter("client_id", clientId)
+            .appendQueryParameter("scope", "login:info login:avatar")
             .appendQueryParameter("redirect_uri", REDIRECT_URI)
             .appendQueryParameter("state", state)
             .appendQueryParameter("code_challenge", challenge)
