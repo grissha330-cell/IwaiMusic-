@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class IwaiQueueEntry(val uri: String, val title: String, val artist: String, val album: String = "", val artwork: ByteArray? = null)
@@ -73,6 +74,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         private set
     private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var sleepTimerJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var reconnectAttempt = 0
     private var sleepDeadline = 0L
 
     private var controller: MediaController? = null
@@ -100,12 +103,19 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     init { loadSavedCollections(); restoreSleepTimer() }
 
     fun connect() {
-        if (controllerFuture != null) return
+        if (controller != null || controllerFuture?.isDone == false) return
         val token = SessionToken(context, ComponentName(context, IwaiPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         controllerFuture = future
         future.addListener({
+            if (controllerFuture !== future) {
+                runCatching { MediaController.releaseFuture(future) }
+                return@addListener
+            }
             runCatching { future.get() }.onSuccess { connected ->
+                reconnectJob?.cancel()
+                reconnectJob = null
+                reconnectAttempt = 0
                 controller = connected
                 connected.addListener(listener)
                 shuffleEnabled = connected.shuffleModeEnabled
@@ -113,11 +123,25 @@ class IwaiPlayerState internal constructor(private val context: Context) {
                 if (connected.mediaItemCount == 0) restoreQueue()
                 syncState()
                 loadLyricsForCurrentTrack()
-            }.onFailure { isConnected = false }
+            }.onFailure {
+                controllerFuture = null
+                controller = null
+                isConnected = false
+                runCatching { MediaController.releaseFuture(future) }
+                reconnectJob?.cancel()
+                reconnectJob = timerScope.launch {
+                    val backoff = 1_000L shl reconnectAttempt.coerceAtMost(5)
+                    reconnectAttempt = (reconnectAttempt + 1).coerceAtMost(5)
+                    delay(backoff)
+                    connect()
+                }
+            }
         }, java.util.concurrent.Executor { command -> android.os.Handler(android.os.Looper.getMainLooper()).post(command) })
     }
 
     fun disconnect() {
+        reconnectJob?.cancel()
+        reconnectJob = null
         controller?.removeListener(listener)
         controller = null
         controllerFuture?.let(MediaController::releaseFuture)
@@ -127,19 +151,24 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     fun playUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val entries = uris.map { uri -> readAudioMetadata(uri) }
-        val active = controller
-        if (active == null) {
-            queue.clear(); queue.addAll(entries); persistQueue()
-            return
+        timerScope.launch {
+            val entries = withContext(Dispatchers.IO) { uris.map(::readAudioMetadata) }
+            val active = controller
+            if (active == null) {
+                queue.clear()
+                queue.addAll(entries)
+                persistQueue()
+                return@launch
+            }
+            val start = active.mediaItemCount
+            active.addMediaItems(entries.map(::toMediaItem))
+            if (start == 0 && !active.isPlaying && active.playbackState == Player.STATE_IDLE) {
+                active.prepare()
+            }
+            if (start == 0) active.play()
+            syncQueueFromController()
+            persistQueue()
         }
-        val start = active.mediaItemCount
-        active.addMediaItems(entries.map(::toMediaItem))
-        if (active.mediaItemCount == entries.size) active.seekTo(0, 0)
-        if (!active.isPlaying && active.playbackState == Player.STATE_IDLE) active.prepare()
-        if (start == 0) active.play()
-        syncQueueFromController()
-        persistQueue()
     }
 
     fun playQueueEntry(index: Int) {
@@ -321,18 +350,34 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     fun seekTo(position: Long) { controller?.seekTo(position); syncState() }
     fun refreshPosition() { syncState() }
 
-    fun importLyrics(uri: Uri): Boolean {
-        val track = currentEntry() ?: return false
-        val text = runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-        }.getOrNull() ?: return false
-        val parsed = parseLrc(text)
-        if (parsed.isEmpty()) return false
-        store.edit().putString("lyrics_${track.uri.hashCode()}", text).apply()
-        lyricLines = parsed
-        hasLyrics = true
-        currentLyric = parsed.firstOrNull()?.second.orEmpty()
-        return true
+    fun importLyrics(uri: Uri, onComplete: (Boolean) -> Unit) {
+        val track = currentEntry()
+        if (track == null) {
+            onComplete(false)
+            return
+        }
+        timerScope.launch {
+            val parsedLyrics = withContext(Dispatchers.IO) {
+                runCatching {
+                    val text = context.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching null
+                    val parsed = parseLrc(text)
+                    if (parsed.isEmpty()) null else text to parsed
+                }.getOrNull()
+            }
+            if (parsedLyrics == null) {
+                onComplete(false)
+                return@launch
+            }
+            val (text, parsed) = parsedLyrics
+            store.edit().putString("lyrics_${track.uri.hashCode()}", text).apply()
+            if (currentEntry()?.uri == track.uri) {
+                lyricLines = parsed
+                hasLyrics = true
+                currentLyric = parsed.firstOrNull()?.second.orEmpty()
+            }
+            onComplete(true)
+        }
     }
 
     private fun loadLyricsForCurrentTrack() {
@@ -445,16 +490,9 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     private fun toMediaItem(entry: IwaiQueueEntry): MediaItem {
-        val artwork = entry.artwork ?: runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(entry.uri))
-                retriever.embeddedPicture
-            } finally { retriever.release() }
-        }.getOrNull()
         val metadata = MediaMetadata.Builder().setTitle(entry.title).setArtist(entry.artist)
             .setAlbumTitle(entry.album)
-        if (artwork != null) metadata.setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        entry.artwork?.let { metadata.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
         return MediaItem.Builder().setUri(Uri.parse(entry.uri)).setMediaMetadata(metadata.build()).build()
     }
 
