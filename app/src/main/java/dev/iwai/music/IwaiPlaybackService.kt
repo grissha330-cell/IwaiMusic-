@@ -51,7 +51,7 @@ class IwaiPlaybackService : MediaSessionService() {
 
     companion object {
         @Volatile private var activeEqualizer: Equalizer? = null
-        @Volatile var activeAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+        @Volatile var activeAudioSessionId: Int = -1
             private set
 
         fun equalizerAvailable(): Boolean = activeEqualizer != null
