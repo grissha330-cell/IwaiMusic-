@@ -202,7 +202,11 @@ private fun IwaiMusicApp(accountRevision: Int) {
                                     Toast.makeText(context, "Добавь YANDEX_CLIENT_ID в Gradle properties и пересобери APK", Toast.LENGTH_LONG).show()
                                 }
                             },
-                            onYandexLogout = { SecureTokenStore.clear(context); Toast.makeText(context, "Аккаунт отключён", Toast.LENGTH_SHORT).show() }
+                            onYandexLogout = {
+                                SecureTokenStore.clear(context)
+                                accountRevision++
+                                Toast.makeText(context, "Аккаунт отключён", Toast.LENGTH_SHORT).show()
+                            }
                         )
                     }
                 }
@@ -502,7 +506,11 @@ private fun LibraryScreen(accent: Color, player: IwaiPlayerState) {
 
 @Composable
 private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: () -> Unit, importLyrics: () -> Unit, glass: Boolean) {
-    var sliderPosition by remember(player.positionMs) { mutableFloatStateOf(player.positionMs.toFloat()) }
+    var sliderPosition by remember { mutableFloatStateOf(player.positionMs.toFloat()) }
+    var isSeeking by remember { mutableStateOf(false) }
+    LaunchedEffect(player.positionMs) {
+        if (!isSeeking) sliderPosition = player.positionMs.toFloat()
+    }
     var showQueue by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
@@ -551,7 +559,8 @@ private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: ()
         }
         Spacer(Modifier.height(12.dp))
         Slider(value = if (player.durationMs > 0) sliderPosition.coerceIn(0f, player.durationMs.toFloat()) else 0f,
-            onValueChange = { sliderPosition = it }, onValueChangeFinished = { player.seekTo(sliderPosition.toLong()) },
+            onValueChange = { sliderPosition = it; isSeeking = true },
+            onValueChangeFinished = { player.seekTo(sliderPosition.toLong()); isSeeking = false },
             valueRange = 0f..player.durationMs.coerceAtLeast(1L).toFloat(), enabled = player.durationMs > 0,
             colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -611,7 +620,7 @@ private fun PlayerScreen(accent: Color, player: IwaiPlayerState, chooseAudio: ()
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (IwaiPlaybackService.equalizerAvailable()) "Включён" else "Недоступен на устройстве",
+                        Text(if (IwaiPlaybackService.equalizerAvailable()) "Доступен" else "Недоступен на устройстве",
                             color = Color.Gray, modifier = Modifier.weight(1f))
                         Switch(checked = IwaiPlaybackService.equalizerEnabled(),
                             onCheckedChange = { IwaiPlaybackService.setEqualizerEnabled(it) },
