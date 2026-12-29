@@ -27,6 +27,18 @@ class LrcParserTest {
     }
 
     @Test
+    fun parsesWholeSecondsAndKeepsZeroTimestamp() {
+        val result = LrcParser.parse("[00:00]Intro\\n[99:59.999]Outro")
+        assertEquals(listOf(0L to "Intro", 5_999_999L to "Outro"), result)
+    }
+
+    @Test
+    fun ignoresTimestampOnlyLinesAndMalformedTimestampShapes() {
+        val result = LrcParser.parse("[00:01.00]\\n[0:1]bad\\n[00:02.00]  next line  ")
+        assertEquals(listOf(2_000L to "next line"), result)
+    }
+
+    @Test
     fun returnsEmptyWhenThereAreNoTimedLyrics() {
         assertTrue(LrcParser.parse("[ti:Title]\nplain text").isEmpty())
     }
