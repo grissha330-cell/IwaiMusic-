@@ -460,13 +460,13 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     private fun persistQueue() {
         val json = JSONArray()
-        queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album).put("album", it.album)) }
+        queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album)) }
         store.edit().putString("queue", json.toString()).apply()
     }
 
     private fun persistEntries(key: String, entries: List<IwaiQueueEntry>) {
         val json = JSONArray()
-        entries.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist)) }
+        entries.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album)) }
         store.edit().putString(key, json.toString()).apply()
     }
 
