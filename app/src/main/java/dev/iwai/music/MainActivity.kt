@@ -180,7 +180,7 @@ private fun IwaiMusicApp(accountRevision: Int) {
                     }
                 ) { screen ->
                     when (screen) {
-                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, player.history.toList(), { player.togglePlayback() }, { entry -> player.playEntry(entry); tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
+                        Tab.HOME -> HomeScreen(animatedAccent, glass, player.isPlaying, player.history.toList(), { player.togglePlayback() }, { tab = Tab.PLAYER }, { entry -> player.playEntry(entry); tab = Tab.PLAYER }, { audioPicker.launch(arrayOf("audio/*")) })
                         Tab.SEARCH -> SearchScreen(query, { query = it }, animatedAccent, player)
                         Tab.LIBRARY -> LibraryScreen(animatedAccent, player)
                         Tab.PLAYER -> PlayerScreen(animatedAccent, player, { audioPicker.launch(arrayOf("audio/*")) }, { lyricsPicker.launch(arrayOf("text/plain", "application/octet-stream")) }, glass)
@@ -249,7 +249,7 @@ private fun ExpressiveAction(text: String, accent: Color, onClick: () -> Unit, i
 @Composable
 private fun HomeScreen(
     accent: Color, glass: Boolean, playing: Boolean, recent: List<IwaiQueueEntry>,
-    toggle: () -> Unit, playRecent: (IwaiQueueEntry) -> Unit, chooseAudio: () -> Unit
+    toggle: () -> Unit, openPlayer: () -> Unit, playRecent: (IwaiQueueEntry) -> Unit, chooseAudio: () -> Unit
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(17.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
