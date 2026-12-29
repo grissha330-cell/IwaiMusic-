@@ -344,9 +344,11 @@ private fun HomeScreen(
 
 @Composable
 private fun SearchScreen(query: String, onQuery: (String) -> Unit, accent: Color, player: IwaiPlayerState) {
-    val results = remember(query, player.queue.toList(), player.favorites.toList()) {
-        (player.queue.toList() + player.favorites.toList() + player.playlists.flatMap { it.entries }).distinctBy { it.uri }
-            .filter { query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true) || it.album.contains(query, true) }
+    val results = remember(query, player.library.toList(), player.queue.toList(), player.favorites.toList(), player.playlists.toList()) {
+        (player.library.toList() + player.queue.toList() + player.favorites.toList() +
+            player.playlists.flatMap { it.entries }).distinctBy { it.uri }
+            .filter { query.isBlank() || it.title.contains(query, true) ||
+                it.artist.contains(query, true) || it.album.contains(query, true) }
     }
     Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Поиск по устройству", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
@@ -355,7 +357,7 @@ private fun SearchScreen(query: String, onQuery: (String) -> Unit, accent: Color
             leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(24.dp),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = accent, cursorColor = accent,
                 focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-        Text(if (query.isBlank()) "Треки из текущей очереди и избранного" else "Найдено: ${results.size}",
+        Text(if (query.isBlank()) "Импортированные треки, очередь и коллекции" else "Найдено: ${results.size}",
             color = Color.Gray, fontSize = 12.sp)
         if (results.isEmpty()) {
             Text("Ничего не найдено. Добавь аудиофайлы через кнопку в плеере.", color = Color.Gray)
