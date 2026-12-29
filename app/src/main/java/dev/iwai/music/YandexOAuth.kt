@@ -18,6 +18,13 @@ import org.json.JSONObject
  * Register the exact redirect URI iwai://oauth/callback in the Yandex OAuth app.
  * Supply the public client ID via -PYANDEX_CLIENT_ID=... (never commit a client secret).
  */
+data class YandexProfile(
+    val id: String,
+    val login: String,
+    val displayName: String?,
+    val avatarUrl: String?
+)
+
 object YandexOAuth {
     private const val PREFS = "iwai_oauth_flow"
     private const val REDIRECT_URI = "iwai://oauth/callback"
@@ -87,6 +94,46 @@ object YandexOAuth {
             require(token.isNotBlank()) { json.optString("error_description", "Не удалось получить токен") }
             SecureTokenStore.save(context, token)
             prefs.edit().clear().apply()
+        }
+    }
+
+    /**
+     * Fetches the signed-in Yandex ID profile using the documented /info endpoint.
+     * Only fields granted to the OAuth application are returned by Yandex.
+     */
+    suspend fun fetchProfile(context: Context): Result<YandexProfile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = SecureTokenStore.read(context) ?: error("Аккаунт Яндекса не подключён")
+            val connection = (URL("https://login.yandex.ru/info?format=json").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000
+                readTimeout = 12000
+                setRequestProperty("Authorization", "OAuth $token")
+                setRequestProperty("Accept", "application/json")
+            }
+            val response = try {
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status == 401 || status == 403) error("Яндекс отклонил авторизацию. Переподключи аккаунт.")
+                if (status !in 200..299) error("Яндекс ID вернул HTTP $status")
+                JSONObject(body)
+            } finally {
+                connection.disconnect()
+            }
+            val id = response.optString("id")
+            val login = response.optString("login")
+            require(id.isNotBlank() && login.isNotBlank()) { "Яндекс не вернул идентификатор или логин профиля" }
+            val avatarId = response.optString("default_avatar_id").takeIf {
+                it.isNotBlank() && !response.optBoolean("is_avatar_empty", false)
+            }
+            YandexProfile(
+                id = id,
+                login = login,
+                displayName = response.optString("display_name").takeIf { it.isNotBlank() }
+                    ?: response.optString("real_name").takeIf { it.isNotBlank() },
+                avatarUrl = avatarId?.let { "https://avatars.yandex.net/get-yapic/$it/islands-200" }
+            )
         }
     }
 }
