@@ -66,4 +66,29 @@ class LrcParserTest {
     fun returnsEmptyWhenThereAreNoTimedLyrics() {
         assertTrue(LrcParser.parse("[ti:Title]\nplain text").isEmpty())
     }
+
+    @Test
+    fun restoredQueueIndexKeepsPreviouslySelectedTrack() {
+        assertEquals(1, resolveRestoredQueueIndex(listOf(0, 1, 2), 1))
+    }
+
+    @Test
+    fun restoredQueueIndexSkipsMissingSelectedTrackForward() {
+        assertEquals(1, resolveRestoredQueueIndex(listOf(0, 3, 4), 2))
+    }
+
+    @Test
+    fun restoredQueueIndexFallsBackToLastAvailableTrack() {
+        assertEquals(1, resolveRestoredQueueIndex(listOf(0, 2), 8))
+    }
+
+    @Test
+    fun restoredQueueIndexReturnsNullWhenQueueIsEmpty() {
+        assertNull(resolveRestoredQueueIndex(emptyList(), 0))
+    }
+
+    @Test
+    fun restoredQueueIndexClampsNegativeSavedIndex() {
+        assertEquals(0, resolveRestoredQueueIndex(listOf(2, 4), -10))
+    }
 }
