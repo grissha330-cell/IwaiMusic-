@@ -130,7 +130,7 @@ private fun IwaiMusicApp(accountRevision: Int, onAccountChanged: () -> Unit) {
             yandexProfileLoading = false
         }
     }
-    val refreshYandexProfile = {
+    val refreshYandexProfile: () -> Unit = {
         scope.launch {
             yandexProfileLoading = true
             yandexProfileError = null
