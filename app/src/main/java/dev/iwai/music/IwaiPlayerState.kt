@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +31,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+
+internal fun resolveRestoredQueueIndex(validOriginalIndices: List<Int>, savedIndex: Int): Int? {
+    if (validOriginalIndices.isEmpty()) return null
+    val safeSavedIndex = savedIndex.coerceAtLeast(0)
+    return validOriginalIndices.indexOfFirst { it >= safeSavedIndex }
+        .takeIf { it >= 0 } ?: validOriginalIndices.lastIndex
+}
 
 data class IwaiQueueEntry(val uri: String, val title: String, val artist: String, val album: String = "", val artwork: ByteArray? = null)
 data class IwaiPlaylist(val id: String, val name: String, val entries: List<IwaiQueueEntry>)
@@ -67,6 +75,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     var currentIndex by mutableStateOf(-1)
         private set
     val queue = mutableStateListOf<IwaiQueueEntry>()
+    val library = mutableStateListOf<IwaiQueueEntry>()
     val history = mutableStateListOf<IwaiQueueEntry>()
     val favorites = mutableStateListOf<IwaiQueueEntry>()
     val playlists = mutableStateListOf<IwaiPlaylist>()
@@ -92,6 +101,8 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncState()
+            // Keep the selected queue item durable, including manual skips and automatic transitions.
+            persistQueue()
             rememberCurrentInHistory()
             loadLyricsForCurrentTrack()
         }
@@ -153,6 +164,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         if (uris.isEmpty()) return
         timerScope.launch {
             val entries = withContext(Dispatchers.IO) { uris.map(::readAudioMetadata) }
+            upsertLibrary(entries)
             val active = controller
             if (active == null) {
                 queue.clear()
@@ -253,20 +265,32 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }
 
     fun startSleepTimer(seconds: Long) {
-        cancelSleepTimer()
-        if (seconds <= 0L) return
-        sleepDeadline = System.currentTimeMillis() + seconds * 1000L
-        store.edit().putLong("sleep_deadline", sleepDeadline).apply()
+        if (seconds <= 0L) {
+            cancelSleepTimer()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val safeSeconds = seconds.coerceAtMost((Long.MAX_VALUE - now) / 1_000L)
+        startSleepTimerUntil(now + safeSeconds * 1_000L)
+    }
+
+    private fun startSleepTimerUntil(deadline: Long) {
+        sleepTimerJob?.cancel()
+        sleepDeadline = deadline
+        store.edit()
+            .putLong("sleep_deadline", deadline)
+            .putLong("sleep_boot_epoch", System.currentTimeMillis() - SystemClock.elapsedRealtime())
+            .apply()
         sleepTimerJob = timerScope.launch {
             while (true) {
-                val remaining = ((sleepDeadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000L)
-                sleepRemainingSeconds = remaining
-                if (remaining <= 0L) break
-                delay(1000L)
+                val remainingMs = (sleepDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                sleepRemainingSeconds = remainingMs / 1_000L + if (remainingMs % 1_000L == 0L) 0L else 1L
+                if (remainingMs <= 0L) break
+                delay(minOf(1_000L, remainingMs))
             }
             controller?.pause()
             sleepRemainingSeconds = 0L
-            store.edit().remove("sleep_deadline").apply()
+            store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
             sleepTimerJob = null
         }
     }
@@ -276,14 +300,20 @@ class IwaiPlayerState internal constructor(private val context: Context) {
         sleepTimerJob = null
         sleepDeadline = 0L
         sleepRemainingSeconds = 0L
-        store.edit().remove("sleep_deadline").apply()
+        store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
     }
 
     private fun restoreSleepTimer() {
         val deadline = store.getLong("sleep_deadline", 0L)
-        val remaining = deadline - System.currentTimeMillis()
-        if (remaining > 0L) startSleepTimer(remaining / 1000L)
-        else store.edit().remove("sleep_deadline").apply()
+        val savedBootEpoch = store.getLong("sleep_boot_epoch", Long.MIN_VALUE)
+        val currentBootEpoch = System.currentTimeMillis() - SystemClock.elapsedRealtime()
+        val sameBoot = savedBootEpoch != Long.MIN_VALUE &&
+            kotlin.math.abs(currentBootEpoch - savedBootEpoch) < 5_000L
+        if (sameBoot && deadline > SystemClock.elapsedRealtime()) {
+            startSleepTimerUntil(deadline)
+        } else {
+            store.edit().remove("sleep_deadline").remove("sleep_boot_epoch").apply()
+        }
     }
 
     fun toggleShuffle() {
@@ -400,6 +430,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
             val playable = if (entry.artwork != null) entry else entry.copy(
                 artwork = withContext(Dispatchers.IO) { readArtwork(entry.uri) }
             )
+            upsertLibrary(listOf(playable))
             val active = controller ?: return@launch
             playbackError = null
             active.setMediaItem(toMediaItem(playable))
@@ -508,7 +539,16 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     private fun persistQueue() {
         val json = JSONArray()
         queue.forEach { json.put(JSONObject().put("uri", it.uri).put("title", it.title).put("artist", it.artist).put("album", it.album)) }
-        store.edit().putString("queue", json.toString()).apply()
+        val activeIndex = controller?.currentMediaItemIndex?.takeIf { it >= 0 } ?: currentIndex.coerceAtLeast(0)
+        store.edit().putString("queue", json.toString()).putInt("queue_index", activeIndex).apply()
+    }
+
+    private fun upsertLibrary(entries: List<IwaiQueueEntry>) {
+        entries.forEach { entry ->
+            val index = library.indexOfFirst { it.uri == entry.uri }
+            if (index >= 0) library[index] = entry else library.add(0, entry)
+        }
+        persistEntries("library", library)
     }
 
     private fun persistEntries(key: String, entries: List<IwaiQueueEntry>) {
@@ -526,6 +566,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     }.getOrDefault(emptyList())
 
     private fun loadSavedCollections() {
+        library.addAll(parseEntries("library"))
         history.addAll(parseEntries("history"))
         favorites.addAll(parseEntries("favorites"))
         queue.addAll(parseEntries("queue"))
@@ -560,24 +601,30 @@ class IwaiPlayerState internal constructor(private val context: Context) {
     private fun restoreQueue() {
         timerScope.launch {
             val saved = queue.toList()
+            val savedIndex = store.getInt("queue_index", 0).coerceAtLeast(0)
             val valid = withContext(Dispatchers.IO) {
-                saved.filter { entry ->
-                    runCatching {
+                saved.mapIndexedNotNull { originalIndex, entry ->
+                    val canRead = runCatching {
                         context.contentResolver.openFileDescriptor(Uri.parse(entry.uri), "r")
                             ?.use { true } ?: false
                     }.getOrDefault(false)
-                }.map { entry ->
-                    if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                    if (!canRead) return@mapIndexedNotNull null
+                    val playable = if (entry.artwork != null) entry else entry.copy(artwork = readArtwork(entry.uri))
+                    originalIndex to playable
                 }
             }
             val active = controller ?: return@launch
             if (active.mediaItemCount != 0) return@launch
-            if (valid.isEmpty()) {
+            // If the selected file is unavailable, resume at the next valid item.
+            val restoredIndex = resolveRestoredQueueIndex(valid.map { it.first }, savedIndex)
+            if (restoredIndex == null) {
                 queue.clear()
+                currentIndex = -1
                 persistQueue()
                 return@launch
             }
-            active.setMediaItems(valid.map(::toMediaItem))
+            active.setMediaItems(valid.map { it.second }.map(::toMediaItem))
+            active.seekToDefaultPosition(restoredIndex)
             active.prepare()
             syncQueueFromController()
             persistQueue()
