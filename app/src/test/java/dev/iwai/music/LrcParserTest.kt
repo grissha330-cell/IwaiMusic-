@@ -7,6 +7,13 @@ import org.junit.Test
 
 class LrcParserTest {
     @Test
+    fun lyricStorageKeyAvoidsKnownJavaStringHashCollision() {
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        assertTrue(lyricStorageKey("Aa") != lyricStorageKey("BB"))
+        assertEquals(64, lyricStorageKey("content://audio/track").length)
+    }
+
+    @Test
     fun parsesMultipleTimestampsAndSortsPlaybackOrder() {
         val result = LrcParser.parse("[00:10.00][00:02.50]A line")
         assertEquals(listOf(2_500L to "A line", 10_000L to "A line"), result)
