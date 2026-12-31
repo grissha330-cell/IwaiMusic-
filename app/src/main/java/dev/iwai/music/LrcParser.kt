@@ -37,3 +37,10 @@ internal object LrcParser {
         }.sortedBy { it.first }.toList()
     }
 }
+
+/** Stable collision-resistant key for per-track local lyric storage. */
+internal fun lyricStorageKey(uri: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(uri.toByteArray(Charsets.UTF_8))
+    return digest.joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
+}
