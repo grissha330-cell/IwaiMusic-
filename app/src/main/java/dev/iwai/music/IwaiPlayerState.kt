@@ -407,7 +407,7 @@ class IwaiPlayerState internal constructor(private val context: Context) {
                 return@launch
             }
             val (text, parsed) = parsedLyrics
-            store.edit().putString("lyrics_${track.uri.hashCode()}", text).apply()
+            store.edit().putString(lyricStorageKey(track.uri), text).remove("lyrics_${track.uri.hashCode()}").apply()
             if (currentEntry()?.uri == track.uri) {
                 lyricLines = parsed
                 hasLyrics = true
@@ -419,7 +419,10 @@ class IwaiPlayerState internal constructor(private val context: Context) {
 
     private fun loadLyricsForCurrentTrack() {
         val track = currentEntry()
-        val text = track?.let { store.getString("lyrics_${it.uri.hashCode()}", null) }
+        val text = track?.let { entry ->
+            store.getString(lyricStorageKey(entry.uri), null)
+                ?: store.getString("lyrics_${entry.uri.hashCode()}", null)
+        }
         lyricLines = text?.let(LrcParser::parse).orEmpty()
         hasLyrics = lyricLines.isNotEmpty()
         currentLyric = lyricLines.lastOrNull { it.first <= positionMs }?.second.orEmpty()
